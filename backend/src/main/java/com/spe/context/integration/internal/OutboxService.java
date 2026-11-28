@@ -4,7 +4,11 @@ import com.spe.common.page.PageQuery;
 import com.spe.common.page.PageResult;
 import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
+import com.spe.context.system.api.AuditAction;
+import com.spe.context.system.api.AuditFacade;
+import com.spe.context.system.api.AuditTargetType;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -19,6 +23,7 @@ public class OutboxService {
   private final OutboxEventMapper outboxMapper;
   private final WebhookDeliveryMapper deliveryMapper;
   private final ObjectMapper objectMapper;
+  private final AuditFacade auditFacade;
 
   @Transactional
   public long append(String eventType, Long aggregateId, Object payload) {
@@ -54,6 +59,27 @@ public class OutboxService {
         .findById(outboxId)
         .orElseThrow(() -> new BizException(ErrorCode.OUTBOX_EVENT_NOT_FOUND));
     return deliveryMapper.findByOutbox(outboxId);
+  }
+
+  @Transactional
+  public OutboxEvent replay(long outboxId, long operatorId) {
+    OutboxEvent event =
+        outboxMapper
+            .lockById(outboxId)
+            .orElseThrow(() -> new BizException(ErrorCode.OUTBOX_EVENT_NOT_FOUND));
+    if (event.getStatus() != OutboxStatus.FAILED && event.getStatus() != OutboxStatus.DEAD) {
+      throw new BizException(ErrorCode.OUTBOX_STATUS_INVALID);
+    }
+    if (outboxMapper.resetForReplay(outboxId, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC))
+        == 0) {
+      throw new BizException(ErrorCode.OUTBOX_STATUS_INVALID);
+    }
+    auditFacade.record(
+        AuditAction.OUTBOX_REPLAY,
+        AuditTargetType.OUTBOX_EVENT,
+        outboxId,
+        Map.of("eventType", event.getEventType(), "operatorId", operatorId));
+    return outboxMapper.findById(outboxId).orElseThrow();
   }
 
   private static OutboxStatus parseStatus(String status) {

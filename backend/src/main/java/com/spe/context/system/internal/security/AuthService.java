@@ -1,5 +1,6 @@
 package com.spe.context.system.internal.security;
 
+import com.spe.common.security.Hashes;
 import com.spe.common.web.BizException;
 import com.spe.common.web.ClientIpResolver;
 import com.spe.common.web.ErrorCode;
@@ -8,7 +9,11 @@ import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.UserStatus;
 import com.spe.context.system.internal.user.SysUser;
 import com.spe.context.system.internal.user.SysUserMapper;
+import java.security.SecureRandom;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -45,9 +50,18 @@ public class AuthService {
   private final JwtService jwtService;
   private final AuditFacade auditFacade;
   private final LoginAttemptLimiter loginAttemptLimiter;
+  private final TotpService totpService;
+  private final MfaChallengeMapper mfaChallengeMapper;
 
-  /** 登录成功后前端 `AuthSession` 需要的全部字段（10 §E2：token/name/roles/department）。 */
-  public record LoginResult(String token, String name, Set<String> roles, String department) {}
+  /** 登录成功后前端 `AuthSession` 需要的全部字段；启用 MFA 时先返回 challenge 而非 token。 */
+  public record LoginResult(
+      String token,
+      String name,
+      Set<String> roles,
+      String department,
+      boolean mfaRequired,
+      String challengeToken,
+      LocalDateTime challengeExpiresAt) {}
 
   /**
    * 登录。**刻意不加 `@Transactional`**：登录没有业务写（只有一次读 + 一条审计），而失败路径是
@@ -90,8 +104,27 @@ public class AuthService {
 
     Set<String> roles = Set.of(user.getRole().name());
     String department = user.getDepartment() == null ? null : user.getDepartment().name();
+    if (Boolean.TRUE.equals(user.getMfaEnabled())) {
+      if (user.getMfaSecret() == null || user.getMfaSecret().isBlank()) {
+        throw new BizException(ErrorCode.MFA_NOT_READY);
+      }
+      byte[] random = new byte[32];
+      new SecureRandom().nextBytes(random);
+      String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+      LocalDateTime expiresAt = LocalDateTime.now(ZoneOffset.UTC).plusMinutes(5);
+      MfaChallenge entity = new MfaChallenge();
+      entity.setUserId(user.getId());
+      entity.setTokenHash(Hashes.sha256Hex(challenge));
+      entity.setExpiresAt(expiresAt);
+      entity.setConsumed(false);
+      entity.setAttempts(0);
+      mfaChallengeMapper.insert(entity);
+      log.info("用户 {} 口令校验通过，等待 MFA 验证", user.getUsername());
+      return new LoginResult(null, user.getName(), roles, department, true, challenge, expiresAt);
+    }
     String token =
-        jwtService.issue(new JwtPayload(user.getId(), user.getUsername(), roles, department), Instant.now());
+        jwtService.issue(
+            new JwtPayload(user.getId(), user.getUsername(), roles, department), Instant.now());
 
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("role", user.getRole().name());
@@ -99,7 +132,59 @@ public class AuthService {
         user.getId(), user.getUsername(), AuditAction.AUTH_LOGIN_SUCCESS, null, null, detail);
     log.info("用户 {} 登录成功", user.getUsername());
 
-    return new LoginResult(token, user.getName(), roles, department);
+    return new LoginResult(token, user.getName(), roles, department, false, null, null);
+  }
+
+  /** 第二步：校验挑战内的 TOTP 验证码并签发正式 JWT（挑战一次性、最多 5 次尝试）。 */
+  @Transactional
+  public LoginResult verifyMfa(String challengeToken, String code) {
+    if (challengeToken == null || challengeToken.isBlank()) {
+      throw new BizException(ErrorCode.MFA_CHALLENGE_INVALID);
+    }
+    MfaChallenge challenge =
+        mfaChallengeMapper
+            .lockPending(
+                Hashes.sha256Hex(challengeToken.trim()), LocalDateTime.now(ZoneOffset.UTC))
+            .orElseThrow(() -> new BizException(ErrorCode.MFA_CHALLENGE_INVALID));
+    if (challenge.getAttempts() != null && challenge.getAttempts() >= 5) {
+      mfaChallengeMapper.consume(challenge.getId());
+      throw new BizException(ErrorCode.MFA_CHALLENGE_INVALID);
+    }
+    SysUser user =
+        sysUserMapper
+            .findByIdForAuth(challenge.getUserId())
+            .filter(found -> found.getStatus() == UserStatus.ENABLED)
+            .orElseThrow(() -> new BizException(ErrorCode.MFA_CHALLENGE_INVALID));
+    if (!Boolean.TRUE.equals(user.getMfaEnabled())
+        || user.getMfaSecret() == null
+        || !totpService.verify(user.getMfaSecret(), code)) {
+      int attempts = (challenge.getAttempts() == null ? 0 : challenge.getAttempts()) + 1;
+      mfaChallengeMapper.incrementAttempts(challenge.getId());
+      if (attempts >= 5) {
+        mfaChallengeMapper.consume(challenge.getId());
+      }
+      throw new BizException(ErrorCode.MFA_CODE_INVALID);
+    }
+    if (mfaChallengeMapper.consume(challenge.getId()) == 0) {
+      throw new BizException(ErrorCode.MFA_CHALLENGE_INVALID);
+    }
+    loginAttemptLimiter.reset(user.getUsername(), ClientIpResolver.current());
+    Set<String> roles = Set.of(user.getRole().name());
+    String department = user.getDepartment() == null ? null : user.getDepartment().name();
+    String token =
+        jwtService.issue(
+            new JwtPayload(user.getId(), user.getUsername(), roles, department), Instant.now());
+    auditFacade.recordForOperator(
+        user.getId(),
+        user.getUsername(),
+        AuditAction.AUTH_MFA_VERIFY,
+        null,
+        null,
+        Map.of("role", user.getRole().name()));
+    auditFacade.recordForOperator(
+        user.getId(), user.getUsername(), AuditAction.AUTH_LOGIN_SUCCESS, null, null, null);
+    log.info("用户 {} MFA 验证通过，登录成功", user.getUsername());
+    return new LoginResult(token, user.getName(), roles, department, false, null, null);
   }
 
   /**

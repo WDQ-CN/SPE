@@ -126,6 +126,41 @@ public interface AnalyticsQueryMapper {
       @Param("quarter") int quarter,
       @Param("supplierIds") Collection<Long> supplierIds);
 
+  /** 供应商 scorecard：期间检验单统计（按供应商聚合）。 */
+  @Select(
+      "SELECT supplier_id AS supplierId, COUNT(*) AS inspections,"
+          + " SUM(CASE WHEN status IN ('PASSED','DEVIATED') THEN 1 ELSE 0 END) AS passed"
+          + " FROM inspection_order WHERE company_id = #{companyId}"
+          + " AND supplier_id IS NOT NULL"
+          + " AND created_at >= #{from} AND created_at < #{to}"
+          + " GROUP BY supplier_id")
+  List<ScorecardInspectionRow> findScorecardInspections(
+      @Param("companyId") long companyId,
+      @Param("from") java.time.LocalDateTime from,
+      @Param("to") java.time.LocalDateTime to);
+
+  @Select(
+      "SELECT supplier_id AS supplierId, COUNT(*) AS ncrTotal,"
+          + " SUM(CASE WHEN status <> 'CLOSED' THEN 1 ELSE 0 END) AS ncrOpen"
+          + " FROM ncr WHERE company_id = #{companyId} AND supplier_id IS NOT NULL"
+          + " AND created_at >= #{from} AND created_at < #{to}"
+          + " GROUP BY supplier_id")
+  List<ScorecardNcrRow> findScorecardNcrs(
+      @Param("companyId") long companyId,
+      @Param("from") java.time.LocalDateTime from,
+      @Param("to") java.time.LocalDateTime to);
+
+  @Select(
+      "SELECT supplier_id AS supplierId, COUNT(*) AS poTotal,"
+          + " SUM(CASE WHEN status IN ('RECEIVED','CLOSED') THEN 1 ELSE 0 END) AS poCompleted"
+          + " FROM purchase_order WHERE company_id = #{companyId} AND status <> 'CANCELED'"
+          + " AND created_at >= #{from} AND created_at < #{to}"
+          + " GROUP BY supplier_id")
+  List<ScorecardDeliveryRow> findScorecardDeliveries(
+      @Param("companyId") long companyId,
+      @Param("from") java.time.LocalDateTime from,
+      @Param("to") java.time.LocalDateTime to);
+
   @Data
   class PeriodRow {
     private Integer year;
@@ -177,6 +212,27 @@ public interface AnalyticsQueryMapper {
   class GradeCountRow {
     private String grade;
     private Long cnt;
+  }
+
+  @Data
+  class ScorecardInspectionRow {
+    private Long supplierId;
+    private Long inspections;
+    private Long passed;
+  }
+
+  @Data
+  class ScorecardNcrRow {
+    private Long supplierId;
+    private Long ncrTotal;
+    private Long ncrOpen;
+  }
+
+  @Data
+  class ScorecardDeliveryRow {
+    private Long supplierId;
+    private Long poTotal;
+    private Long poCompleted;
   }
 
   @Data

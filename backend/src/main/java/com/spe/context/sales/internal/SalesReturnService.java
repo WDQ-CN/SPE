@@ -7,6 +7,9 @@ import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
 import com.spe.context.inventory.api.InventoryReceiveCommand;
 import com.spe.context.inventory.api.InventoryReceiveFacade;
+import com.spe.context.masterdata.api.CompanyBrief;
+import com.spe.context.masterdata.api.CurrencyRateQueryFacade;
+import com.spe.context.masterdata.api.CurrencyRateType;
 import com.spe.context.masterdata.api.CustomerBrief;
 import com.spe.context.masterdata.api.CustomerCreditFacade;
 import com.spe.context.masterdata.api.MasterDataQueryFacade;
@@ -41,6 +44,7 @@ public class SalesReturnService {
   private final InventoryReceiveFacade inventoryReceiveFacade;
   private final CustomerCreditFacade customerCreditFacade;
   private final MasterDataQueryFacade masterDataQueryFacade;
+  private final CurrencyRateQueryFacade currencyRateQueryFacade;
   private final EventPublisher eventPublisher;
   private final AuditFacade auditFacade;
 
@@ -71,6 +75,7 @@ public class SalesReturnService {
     entity.setShipmentId(shipmentId);
     entity.setOrderId(shipment.getOrderId());
     entity.setCurrency(shipment.getCurrency());
+    entity.setExchangeRate(resolveRate(shipment.getCompanyId(), shipment.getCurrency()));
     entity.setStatus(SalesReturnStatus.REQUESTED);
     entity.setReason(reason);
     entity.setVersion(0);
@@ -180,16 +185,30 @@ public class SalesReturnService {
       }
     }
     customerCreditFacade.decreaseUsed(entity.getCustomerId(), entity.getTotalAmount());
+    BigDecimal rate = entity.getExchangeRate() == null ? BigDecimal.ONE : entity.getExchangeRate();
+    BigDecimal baseNet = SalesSupport.money(entity.getNetAmount().multiply(rate));
+    BigDecimal baseTax = SalesSupport.money(entity.getTaxAmount().multiply(rate));
+    BigDecimal baseTotal = baseNet.add(baseTax);
+    BigDecimal baseCost = SalesSupport.money(totalCost.multiply(rate));
+    entity.setBaseNetAmount(baseNet);
+    entity.setBaseTaxAmount(baseTax);
+    entity.setBaseTotalAmount(baseTotal);
+    entity.setBaseCostTotal(baseCost);
+    returnMapper.updateById(entity);
     eventPublisher.publish(
         new SalesReturnCreditedEvent(
             entity.getId(),
             entity.getCompanyId(),
             entity.getCustomerId(),
             entity.getCurrency(),
+            entity.getExchangeRate(),
             entity.getNetAmount(),
             entity.getTaxAmount(),
             entity.getTotalAmount(),
-            SalesSupport.money(totalCost),
+            baseNet,
+            baseTax,
+            baseTotal,
+            baseCost,
             LocalDate.now(ZoneOffset.UTC)));
     returnMapper.markCredited(id, LocalDateTime.now(ZoneOffset.UTC));
     auditFacade.record(
@@ -235,10 +254,15 @@ public class SalesReturnService {
         entity.getShipmentId(),
         entity.getOrderId(),
         entity.getCurrency(),
+        entity.getExchangeRate(),
         entity.getStatus(),
         entity.getNetAmount(),
         entity.getTaxAmount(),
         entity.getTotalAmount(),
+        entity.getBaseNetAmount(),
+        entity.getBaseTaxAmount(),
+        entity.getBaseTotalAmount(),
+        entity.getBaseCostTotal(),
         entity.getReason(),
         entity.getCreditedAt(),
         entity.getVersion(),
@@ -267,6 +291,26 @@ public class SalesReturnService {
     } catch (IllegalArgumentException ex) {
       throw new BizException(ErrorCode.BAD_REQUEST, "退货状态不合法：" + status);
     }
+  }
+
+  /** 退货贷项日即期汇率；本位币返回 1，外币缺生效汇率则拒绝。 */
+  private BigDecimal resolveRate(long companyId, String currency) {
+    CompanyBrief company =
+        masterDataQueryFacade
+            .findCompany(companyId)
+            .orElseThrow(() -> new BizException(ErrorCode.COMPANY_NOT_FOUND));
+    if (company.baseCurrency().equals(currency)) {
+      return BigDecimal.ONE;
+    }
+    LocalDate businessDate = LocalDate.now(ZoneOffset.UTC);
+    return currencyRateQueryFacade
+        .findEffective(companyId, currency, CurrencyRateType.SPOT, businessDate)
+        .map(rate -> rate.rate())
+        .orElseThrow(
+            () ->
+                new BizException(
+                    ErrorCode.SALES_FX_RATE_MISSING,
+                    "缺少 " + currency + " 在 " + businessDate + " 的生效汇率"));
   }
 
   /** 退货行命令。 */

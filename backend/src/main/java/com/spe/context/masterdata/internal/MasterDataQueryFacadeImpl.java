@@ -113,13 +113,32 @@ public class MasterDataQueryFacadeImpl implements MasterDataQueryFacade {
 
   @Override
   @Transactional(readOnly = true)
+  public Optional<BigDecimal> findSalesPrice(
+      long itemId, String uom, BigDecimal qty, String currency, LocalDate date) {
+    if (uom == null || qty == null || currency == null || date == null) {
+      return Optional.empty();
+    }
+    return Optional.ofNullable(
+        priceLineMapper.findEffectiveSalesPrice(itemId, uom, qty, currency, date));
+  }
+
+  @Override
+  @Transactional(readOnly = true)
   public Optional<AccountMappingBrief> findEffectiveAccountMapping(
       long companyId, String eventType, LocalDate date) {
+    return findEffectiveAccountMapping(companyId, eventType, "", date);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public Optional<AccountMappingBrief> findEffectiveAccountMapping(
+      long companyId, String eventType, String dimension, LocalDate date) {
     if (eventType == null || eventType.isBlank() || date == null) {
       return Optional.empty();
     }
+    String normalizedDimension = dimension == null ? "" : dimension.trim();
     return accountMappingMapper
-        .findEffective(companyId, eventType, date)
+        .findEffectiveByDimension(companyId, eventType, normalizedDimension, date)
         .map(
             mapping ->
                 new AccountMappingBrief(

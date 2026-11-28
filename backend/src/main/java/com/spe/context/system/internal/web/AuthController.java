@@ -2,10 +2,13 @@ package com.spe.context.system.internal.web;
 
 import com.spe.common.web.Result;
 import com.spe.context.system.internal.security.AuthService;
+import com.spe.context.system.internal.security.MfaService;
 import com.spe.context.system.internal.web.dto.ChangePasswordRequest;
 import com.spe.context.system.internal.web.dto.LoginRequest;
+import com.spe.context.system.internal.web.dto.MfaRequests;
 import jakarta.validation.Valid;
 import java.security.Principal;
+import java.time.LocalDateTime;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,12 +30,58 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
   private final AuthService authService;
+  private final MfaService mfaService;
 
   @PostMapping("/login")
   public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
     AuthService.LoginResult result = authService.login(request.username(), request.password());
     return Result.ok(
-        new LoginResponse(result.token(), result.name(), result.roles(), result.department()));
+        new LoginResponse(
+            result.token(),
+            result.name(),
+            result.roles(),
+            result.department(),
+            result.mfaRequired(),
+            result.challengeToken(),
+            result.challengeExpiresAt()));
+  }
+
+  @PostMapping("/mfa/verify")
+  public Result<LoginResponse> verifyMfa(@Valid @RequestBody MfaRequests.Verify request) {
+    AuthService.LoginResult result = authService.verifyMfa(request.challengeToken(), request.code());
+    return Result.ok(
+        new LoginResponse(
+            result.token(),
+            result.name(),
+            result.roles(),
+            result.department(),
+            false,
+            null,
+            null));
+  }
+
+  @org.springframework.web.bind.annotation.GetMapping("/mfa/status")
+  public Result<MfaStatus> mfaStatus(Principal principal) {
+    return Result.ok(new MfaStatus(mfaService.status(principal.getName())));
+  }
+
+  @PostMapping("/mfa/setup")
+  public Result<MfaService.Setup> setupMfa(Principal principal) {
+    return Result.ok(mfaService.setup(principal.getName()));
+  }
+
+  @PostMapping("/mfa/enable")
+  public Result<Void> enableMfa(
+      @Valid @RequestBody MfaRequests.Code request, Principal principal) {
+    mfaService.enable(principal.getName(), request.code());
+    return Result.ok();
+  }
+
+  @PostMapping("/mfa/disable")
+  public Result<Void> disableMfa(
+      @Valid @RequestBody MfaRequests.Disable request, Principal principal) {
+    mfaService.disable(principal.getName(), request.password(), request.code());
+    return Result.ok();
   }
 
   /**
@@ -51,5 +100,14 @@ public class AuthController {
    *
    * <p>不返回 uid 等额外信息：前端只按角色渲染菜单，鉴权一律以后端为准（01 §7）。
    */
-  public record LoginResponse(String token, String name, Set<String> roles, String department) {}
+  public record LoginResponse(
+      String token,
+      String name,
+      Set<String> roles,
+      String department,
+      boolean mfaRequired,
+      String challengeToken,
+      LocalDateTime challengeExpiresAt) {}
+
+  public record MfaStatus(boolean enabled) {}
 }

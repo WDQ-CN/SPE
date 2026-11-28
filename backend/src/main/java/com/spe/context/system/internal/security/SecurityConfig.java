@@ -1,10 +1,13 @@
 package com.spe.context.system.internal.security;
 
+import com.spe.common.web.ApiVersionFilter;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.authorization.AuthorizationEventPublisher;
 import org.springframework.security.authorization.SpringAuthorizationEventPublisher;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -31,7 +34,8 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableConfigurationProperties({
   JwtProperties.class,
   PortalJwtProperties.class,
-  LoginLimiterProperties.class
+  LoginLimiterProperties.class,
+  ApiRateLimitProperties.class
 })
 public class SecurityConfig {
 
@@ -95,12 +99,43 @@ public class SecurityConfig {
     return registration;
   }
 
+  /** `/api/v1/**` 重写必须在安全链之前（安全规则按 `/api/**` 匹配）。 */
+  @Bean
+  @Order(Ordered.HIGHEST_PRECEDENCE + 10)
+  public ApiVersionFilter apiVersionFilter() {
+    return new ApiVersionFilter();
+  }
+
+  @Bean
+  public FilterRegistrationBean<ApiVersionFilter> apiVersionFilterRegistration(
+      ApiVersionFilter apiVersionFilter) {
+    FilterRegistrationBean<ApiVersionFilter> registration =
+        new FilterRegistrationBean<>(apiVersionFilter);
+    registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);
+    return registration;
+  }
+
+  @Bean
+  public ApiRateLimitFilter apiRateLimitFilter(ApiRateLimitProperties properties) {
+    return new ApiRateLimitFilter(properties);
+  }
+
+  @Bean
+  public FilterRegistrationBean<ApiRateLimitFilter> apiRateLimitFilterRegistration(
+      ApiRateLimitFilter apiRateLimitFilter) {
+    FilterRegistrationBean<ApiRateLimitFilter> registration =
+        new FilterRegistrationBean<>(apiRateLimitFilter);
+    registration.setEnabled(false);
+    return registration;
+  }
+
   @Bean
   public SecurityFilterChain securityFilterChain(
       HttpSecurity http,
       JwtAuthenticationFilter jwtAuthenticationFilter,
       ApiTokenAuthenticationFilter apiTokenAuthenticationFilter,
       SupplierPortalAuthenticationFilter supplierPortalAuthenticationFilter,
+      ApiRateLimitFilter apiRateLimitFilter,
       RestAuthenticationEntryPoint authenticationEntryPoint,
       RestAccessDeniedHandler accessDeniedHandler)
       throws Exception {
@@ -116,10 +151,12 @@ public class SecurityConfig {
                     .requestMatchers(
                         "/api/ping",
                         "/api/auth/login",
+                        "/api/auth/mfa/verify",
                         "/api/supplier-portal/auth/login",
                         "/api/supplier-portal/auth/refresh",
                         "/api/supplier-portal/invitations/*/accept",
-                        "/api/supplier-portal/auctions/*/stream")
+                        "/api/supplier-portal/auctions/*/stream",
+                        "/api/integrations/inbound/*")
                     .permitAll()
                     // 供应商门户只接受门户独立令牌（PORTAL_SUPPLIER），内部 JWT 不适用
                     .requestMatchers("/api/supplier-portal/**")
@@ -142,7 +179,8 @@ public class SecurityConfig {
                 .accessDeniedHandler(accessDeniedHandler))
         .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
         .addFilterAfter(supplierPortalAuthenticationFilter, JwtAuthenticationFilter.class)
-        .addFilterAfter(apiTokenAuthenticationFilter, SupplierPortalAuthenticationFilter.class);
+        .addFilterAfter(apiTokenAuthenticationFilter, SupplierPortalAuthenticationFilter.class)
+        .addFilterAfter(apiRateLimitFilter, ApiTokenAuthenticationFilter.class);
     return http.build();
   }
 }

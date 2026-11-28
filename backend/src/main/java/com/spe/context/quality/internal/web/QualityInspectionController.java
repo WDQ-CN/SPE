@@ -39,8 +39,9 @@ public class QualityInspectionController {
   public Result<PageResult<InspectionPlan>> plans(
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
-      @RequestParam long companyId) {
-    return Result.ok(inspectionService.pagePlans(page, size, companyId));
+      @RequestParam long companyId,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(inspectionService.pagePlans(page, size, companyId, operator.uid()));
   }
 
   @PostMapping("/inspection-plans")
@@ -66,13 +67,15 @@ public class QualityInspectionController {
   }
 
   @GetMapping("/inspection-plans/{id}")
-  public Result<InspectionPlanView> planDetail(@PathVariable long id) {
-    return Result.ok(inspectionService.planDetail(id));
+  public Result<InspectionPlanView> planDetail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(inspectionService.planDetail(id, operator.uid()));
   }
 
   @PostMapping("/inspection-plans/{id}/activate")
-  public Result<InspectionPlanView> activatePlan(@PathVariable long id) {
-    return Result.ok(inspectionService.activatePlan(id));
+  public Result<InspectionPlanView> activatePlan(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(inspectionService.activatePlan(id, operator.uid()));
   }
 
   @GetMapping("/inspection-orders")
@@ -80,8 +83,9 @@ public class QualityInspectionController {
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
       @RequestParam(required = false) Long companyId,
-      @RequestParam(required = false) @Size(max = 16) String status) {
-    return Result.ok(inspectionService.pageOrders(page, size, companyId, status));
+      @RequestParam(required = false) @Size(max = 16) String status,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(inspectionService.pageOrders(page, size, companyId, status, operator.uid()));
   }
 
   @PostMapping("/inspection-orders")
@@ -103,13 +107,16 @@ public class QualityInspectionController {
   }
 
   @GetMapping("/inspection-orders/{id}")
-  public Result<InspectionOrderView> orderDetail(@PathVariable long id) {
-    return Result.ok(inspectionService.orderDetail(id));
+  public Result<InspectionOrderView> orderDetail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(inspectionService.orderDetail(id, operator.uid()));
   }
 
   @PostMapping("/inspection-orders/{id}/results")
   public Result<InspectionOrderView> recordResults(
-      @PathVariable long id, @Valid @RequestBody QualityRequests.RecordResults request) {
+      @PathVariable long id,
+      @Valid @RequestBody QualityRequests.RecordResults request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
     return Result.ok(
         inspectionService.recordResults(
             id,
@@ -122,6 +129,7 @@ public class QualityInspectionController {
                             line.measuredValue(),
                             line.result(),
                             line.remark()))
-                .toList()));
+                .toList(),
+            operator.uid()));
   }
 }

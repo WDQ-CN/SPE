@@ -7,12 +7,16 @@ import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
 import com.spe.context.masterdata.api.ItemBrief;
 import com.spe.context.masterdata.api.MasterDataQueryFacade;
+import com.spe.context.masterdata.api.PlantBrief;
+import com.spe.context.masterdata.api.WarehouseBrief;
 import com.spe.context.supplier.api.SupplierBrief;
 import com.spe.context.supplier.api.SupplierQueryFacade;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditDetails;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -35,9 +39,11 @@ public class InventoryLotService {
   private final InventoryLotMapper lotMapper;
   private final InventoryStockMapper stockMapper;
   private final LotExpiryAlertMapper alertMapper;
+  private final InventoryMovementMapper movementMapper;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final SupplierQueryFacade supplierQueryFacade;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   /** 收货建档：同物料同批次号复用已存在批次；非 ACTIVE 批次拒绝继续收货。 */
   @Transactional
@@ -101,14 +107,26 @@ public class InventoryLotService {
 
   @Transactional(readOnly = true)
   public PageResult<InventoryLotView> page(
-      int page, int size, Long itemId, String keyword, String status) {
+      int page,
+      int size,
+      Long companyId,
+      Long itemId,
+      String keyword,
+      String status,
+      long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
     PageQuery query = PageQuery.of(page, size);
     String like = normalizeKeyword(keyword);
     InventoryLotStatus parsed = parseStatus(status);
-    List<InventoryLot> rows = lotMapper.findPage(itemId, like, parsed, query.offset(), query.size());
+    List<InventoryLot> rows =
+        lotMapper.findPage(effectiveCompany, itemId, like, parsed, query.offset(), query.size());
     return PageResult.of(
         toViews(rows),
-        lotMapper.countBy(itemId, like, parsed),
+        lotMapper.countBy(effectiveCompany, itemId, like, parsed),
         query.page(),
         query.size());
   }
@@ -123,7 +141,13 @@ public class InventoryLotService {
 
   @Transactional(readOnly = true)
   public List<FefoAllocationView> fefo(
-      long companyId, long warehouseId, long itemId, BigDecimal requiredQty, Long locationId) {
+      long companyId,
+      long warehouseId,
+      long itemId,
+      BigDecimal requiredQty,
+      Long locationId,
+      long operatorId) {
+    ensureWarehouse(companyId, warehouseId, operatorId);
     BigDecimal qty = requiredQty == null ? null : requiredQty.setScale(6, java.math.RoundingMode.HALF_UP);
     if (qty == null || qty.signum() <= 0) {
       throw new BizException(ErrorCode.FEFO_STOCK_INSUFFICIENT);
@@ -162,12 +186,27 @@ public class InventoryLotService {
   }
 
   @Transactional(readOnly = true)
-  public List<ExpiringLotView> expiring(int days, Long warehouseId) {
+  public List<ExpiringLotView> expiring(
+      int days, Long companyId, Long warehouseId, long operatorId) {
     if (days < 1 || days > 365) {
       throw new BizException(ErrorCode.BAD_REQUEST, "预警天数必须在 1~365 之间");
     }
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long scopedWarehouse = scope.enforceWarehouse();
+    if (scopedWarehouse != null
+        && warehouseId != null
+        && !scopedWarehouse.equals(warehouseId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectivePlant = scope.enforcePlant();
+    Long effectiveWarehouse = scopedWarehouse != null ? scopedWarehouse : warehouseId;
     List<InventoryLotMapper.ExpiringLotRow> rows =
-        lotMapper.findExpiring(LocalDate.now().plusDays(days), warehouseId);
+        lotMapper.findExpiring(
+            LocalDate.now().plusDays(days), effectiveCompany, effectivePlant, effectiveWarehouse);
     Map<Long, ItemBrief> items =
         masterDataQueryFacade.findItems(rows.stream().map(InventoryLotMapper.ExpiringLotRow::itemId).toList())
             .stream().collect(Collectors.toMap(ItemBrief::id, Function.identity()));
@@ -191,13 +230,49 @@ public class InventoryLotService {
 
   /** 扫描并去重记录预警；通知适配器后续接入。 */
   @Transactional
-  public int scanExpiry(int days) {
+  public int scanExpiry(int days, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).isAll()) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
     if (days < 1 || days > 365) {
       throw new BizException(ErrorCode.BAD_REQUEST, "预警天数必须在 1~365 之间");
     }
-    return (int) lotMapper.findExpiring(LocalDate.now().plusDays(days), null).stream()
+    return (int) lotMapper.findExpiring(LocalDate.now().plusDays(days), null, null, null).stream()
         .filter(row -> alertMapper.insertIfAbsent(row.lotId(), days) > 0)
         .count();
+  }
+
+  private void ensureLotVisible(InventoryLot lot, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (scope.isAll()) {
+      return;
+    }
+    if (scope.companyId() == null
+        || stockMapper.countByCompanyAndLot(scope.companyId(), lot.getId()) == 0) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+  }
+
+  private void ensureCompany(long companyId, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+  }
+
+  private void ensureWarehouse(long companyId, long warehouseId, long operatorId) {
+    WarehouseBrief warehouse =
+        masterDataQueryFacade
+            .findWarehouse(warehouseId)
+            .orElseThrow(() -> new BizException(ErrorCode.WAREHOUSE_NOT_FOUND));
+    PlantBrief plant =
+        masterDataQueryFacade
+            .findPlant(warehouse.plantId())
+            .orElseThrow(() -> new BizException(ErrorCode.PLANT_NOT_FOUND));
+    if (!dataScopeFacade
+        .scopeOf(operatorId)
+        .allowsWarehouse(companyId, plant.id(), warehouseId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   @Transactional(readOnly = true)
@@ -208,8 +283,12 @@ public class InventoryLotService {
   }
 
   @Transactional
-  public void changeStatus(long id, String status, int version) {
+  public void changeStatus(long id, String status, int version, long operatorId) {
     InventoryLot current = load(id);
+    if (!dataScopeFacade.scopeOf(operatorId).isAll()) {
+      // 批次是跨公司共享的库存主数据，状态变更会影响所有公司，只允许不受范围限制的管理员操作。
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
     InventoryLotStatus target = parseStatus(status);
     if (target == null) {
       throw new BizException(ErrorCode.BAD_REQUEST, "批次状态不能为空");
@@ -225,6 +304,58 @@ public class InventoryLotService {
         AuditTargetType.INVENTORY_LOT,
         id,
         AuditDetails.transition(current.getStatus(), target));
+  }
+
+  /** 批次追溯：按移动时间正序返回全部 IN/OUT，汇总收货、发出与净额。 */
+  @Transactional(readOnly = true)
+  public LotTraceView trace(long lotId, long operatorId) {
+    InventoryLot lot =
+        lotMapper
+            .findById(lotId)
+            .orElseThrow(() -> new BizException(ErrorCode.INVENTORY_LOT_NOT_FOUND));
+    ensureLotVisible(lot, operatorId);
+    ItemBrief item = masterDataQueryFacade.findItem(lot.getItemId()).orElse(null);
+    List<InventoryMovement> movements = movementMapper.findByLotId(lotId);
+    BigDecimal received = BigDecimal.ZERO;
+    BigDecimal issued = BigDecimal.ZERO;
+    List<LotTraceView.Movement> rows = new java.util.ArrayList<>();
+    for (InventoryMovement movement : movements) {
+      if (movement.getDirection() == MovementDirection.IN) {
+        received = received.add(movement.getQty());
+      } else {
+        issued = issued.add(movement.getQty());
+      }
+      rows.add(
+          new LotTraceView.Movement(
+              movement.getId(),
+              movement.getMovementNo(),
+              movement.getMovementType().name(),
+              movement.getDirection().name(),
+              movement.getQty(),
+              movement.getUom(),
+              movement.getWarehouseId(),
+              movement.getLocationId(),
+              movement.getSourceType(),
+              movement.getSourceId(),
+              movement.getSourceLineId(),
+              movement.getCurrency(),
+              movement.getAmount(),
+              movement.getOccurredAt()));
+    }
+    return new LotTraceView(
+        lot.getId(),
+        lot.getLotNo(),
+        lot.getItemId(),
+        item == null ? null : item.code(),
+        item == null ? null : item.name(),
+        lot.getSupplierId(),
+        lot.getProductionDate(),
+        lot.getExpiryDate(),
+        lot.getStatus().name(),
+        received,
+        issued,
+        received.subtract(issued),
+        rows);
   }
 
   private List<InventoryLotView> toViews(List<InventoryLot> rows) {

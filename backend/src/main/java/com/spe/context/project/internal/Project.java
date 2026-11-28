@@ -22,6 +22,8 @@ public class Project {
   private String name;
   private String currency;
   private BigDecimal budgetAmount;
+  private BigDecimal contractAmount;
+  private BigDecimal revenueRecognized;
   private BigDecimal defaultLaborRate;
   private ProjectStatus status;
   private LocalDate startDate;

@@ -22,6 +22,10 @@ public interface InventoryLotMapper extends BaseMapper<InventoryLot> {
   String SEARCH_CONDITION =
       """
       <where>
+        <if test="companyId != null">
+          AND id IN (SELECT lot_id FROM inventory_stock
+                     WHERE company_id = #{companyId} AND lot_id IS NOT NULL)
+        </if>
         <if test="itemId != null">AND item_id = #{itemId}</if>
         <if test="keyword != null and keyword != ''">AND lot_no LIKE CONCAT('%', #{keyword}, '%')</if>
         <if test="status != null">AND status = #{status}</if>
@@ -32,6 +36,7 @@ public interface InventoryLotMapper extends BaseMapper<InventoryLot> {
       "<script>SELECT " + COLUMNS + " FROM inventory_lot " + SEARCH_CONDITION
           + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}</script>")
   List<InventoryLot> findPage(
+      @Param("companyId") Long companyId,
       @Param("itemId") Long itemId,
       @Param("keyword") String keyword,
       @Param("status") InventoryLotStatus status,
@@ -40,6 +45,7 @@ public interface InventoryLotMapper extends BaseMapper<InventoryLot> {
 
   @Select("<script>SELECT COUNT(*) FROM inventory_lot " + SEARCH_CONDITION + "</script>")
   long countBy(
+      @Param("companyId") Long companyId,
       @Param("itemId") Long itemId,
       @Param("keyword") String keyword,
       @Param("status") InventoryLotStatus status);
@@ -67,13 +73,18 @@ public interface InventoryLotMapper extends BaseMapper<InventoryLot> {
       JOIN inventory_stock s ON s.lot_id = l.id AND s.qty_on_hand > 0
       WHERE l.status = 'ACTIVE' AND l.expiry_date IS NOT NULL
         AND l.expiry_date &lt;= #{cutoff}
+        <if test="companyId != null">AND s.company_id = #{companyId}</if>
+        <if test="plantId != null">AND s.plant_id = #{plantId}</if>
         <if test="warehouseId != null">AND s.warehouse_id = #{warehouseId}</if>
       GROUP BY l.id, l.lot_no, l.item_id, l.expiry_date
       ORDER BY l.expiry_date, l.id
       </script>
       """)
   List<ExpiringLotRow> findExpiring(
-      @Param("cutoff") LocalDate cutoff, @Param("warehouseId") Long warehouseId);
+      @Param("cutoff") LocalDate cutoff,
+      @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
+      @Param("warehouseId") Long warehouseId);
 
   @Update(
       """

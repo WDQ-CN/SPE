@@ -36,4 +36,13 @@ public interface UserQueryFacade {
    * 角色集合为空时返回空列表（不猜）。
    */
   List<Long> findEnabledIdsByRoles(Collection<Role> roles);
+
+  /**
+   * 按角色 + 公司范围查**在职**用户 id，**按 id 升序**。
+   *
+   * <p>通知类用途：`companyId == null` 等同 {@link #findEnabledIdsByRoles}（不限公司）；
+   * 非空时只返回 `data_scope='ALL'` 或 `data_company_id=companyId` 的用户，
+   * 避免跨公司推送含业务信息的提醒。
+   */
+  List<Long> findEnabledIdsByRolesAndCompany(Collection<Role> roles, Long companyId);
 }

@@ -16,6 +16,8 @@ import com.spe.context.masterdata.api.WarehouseBrief;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
@@ -36,6 +38,10 @@ public class WorkOrderService {
 
   private final WorkOrderMapper orderMapper;
   private final WorkOrderComponentMapper componentMapper;
+  private final WorkOrderOperationMapper operationMapper;
+  private final RoutingHeaderMapper routingHeaderMapper;
+  private final RoutingOperationMapper routingOperationMapper;
+  private final WorkCenterMapper workCenterMapper;
   private final ProductionIssueMapper issueMapper;
   private final ProductionReceiptMapper receiptMapper;
   private final BomHeaderMapper bomHeaderMapper;
@@ -44,10 +50,12 @@ public class WorkOrderService {
   private final InventoryReceiveFacade inventoryReceiveFacade;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional
   public WorkOrderView create(
       long operatorId, long companyId, long plantId, long itemId, long bomId, BigDecimal qty) {
+    ensurePlant(companyId, plantId, operatorId);
     masterDataQueryFacade
         .findCompany(companyId)
         .filter(com.spe.context.masterdata.api.CompanyBrief::active)
@@ -92,12 +100,13 @@ public class WorkOrderService {
         AuditTargetType.WORK_ORDER,
         order.getId(),
         Map.of("orderNo", order.getOrderNo(), "itemId", itemId, "qty", order.getQty()));
-    return detail(order.getId());
+    return detail(order.getId(), operatorId);
   }
 
   @Transactional
-  public WorkOrderView release(long id) {
+  public WorkOrderView release(long id, long operatorId) {
     WorkOrder order = lock(id);
+    ensureVisible(order, operatorId);
     if (order.getStatus() != WorkOrderStatus.CREATED) {
       throw new BizException(ErrorCode.WORK_ORDER_STATUS_INVALID);
     }
@@ -117,6 +126,26 @@ public class WorkOrderService {
       component.setIssuedQty(BigDecimal.ZERO);
       componentMapper.insert(component);
     }
+    routingHeaderMapper
+        .findActiveByItem(order.getCompanyId(), order.getItemId())
+        .ifPresent(
+            routing -> {
+              List<RoutingOperation> operations = routingOperationMapper.findByRoutingId(routing.getId());
+              for (RoutingOperation source : operations) {
+                WorkOrderOperation operation = new WorkOrderOperation();
+                operation.setWorkOrderId(id);
+                operation.setOpNo(source.getOpNo());
+                operation.setName(source.getName());
+                operation.setWorkCenterId(source.getWorkCenterId());
+                operation.setStatus(OperationStatus.PENDING);
+                operation.setPlannedQty(order.getQty());
+                operation.setCompletedQty(BigDecimal.ZERO);
+                operation.setScrapQty(BigDecimal.ZERO);
+                operation.setSetupMinutes(source.getSetupMinutes());
+                operation.setRunMinutesPerUnit(source.getRunMinutesPerUnit());
+                operationMapper.insert(operation);
+              }
+            });
     if (orderMapper.markReleased(id, LocalDateTime.now(ZoneOffset.UTC)) == 0) {
       throw new BizException(ErrorCode.WORK_ORDER_STATUS_INVALID);
     }
@@ -125,12 +154,13 @@ public class WorkOrderService {
         AuditTargetType.WORK_ORDER,
         id,
         Map.of("orderNo", order.getOrderNo(), "componentCount", bomLines.size()));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional
   public WorkOrderView issue(long id, long operatorId, long warehouseId, List<IssueLineCommand> commands) {
     WorkOrder order = lock(id);
+    ensureVisible(order, operatorId);
     if (order.getStatus() != WorkOrderStatus.RELEASED
         && order.getStatus() != WorkOrderStatus.IN_PROGRESS) {
       throw new BizException(ErrorCode.WORK_ORDER_STATUS_INVALID);
@@ -220,18 +250,22 @@ public class WorkOrderService {
         AuditTargetType.WORK_ORDER,
         id,
         Map.of("orderNo", order.getOrderNo(), "lineCount", issues.size(), "cost", totalCost));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional
   public WorkOrderView receipt(
       long id, long operatorId, long warehouseId, Long locationId, String lotNo, BigDecimal qty) {
     WorkOrder order = lock(id);
+    ensureVisible(order, operatorId);
     if (order.getStatus() != WorkOrderStatus.IN_PROGRESS) {
       throw new BizException(ErrorCode.WORK_ORDER_STATUS_INVALID);
     }
     if (qty == null || qty.signum() <= 0) {
       throw new BizException(ErrorCode.WORK_ORDER_RECEIPT_EXCEEDS, "完工数量必须大于 0");
+    }
+    if (operationMapper.countIncomplete(id) > 0) {
+      throw new BizException(ErrorCode.OPERATION_NOT_COMPLETED);
     }
     BigDecimal remaining = order.getQty().subtract(order.getReceivedQty());
     if (qty.compareTo(remaining) > 0) {
@@ -248,10 +282,13 @@ public class WorkOrderService {
     if (plant.companyId() != order.getCompanyId()) {
       throw new BizException(ErrorCode.WAREHOUSE_NOT_FOUND, "仓库不属于工单公司");
     }
+    BigDecimal totalCost =
+        (order.getMaterialCost() == null ? BigDecimal.ZERO : order.getMaterialCost())
+            .add(order.getLaborCost() == null ? BigDecimal.ZERO : order.getLaborCost());
     BigDecimal unitCost =
         order.getQty().signum() == 0
             ? BigDecimal.ZERO
-            : order.getMaterialCost().divide(order.getQty(), 6, RoundingMode.HALF_UP);
+            : totalCost.divide(order.getQty(), 6, RoundingMode.HALF_UP);
     BigDecimal amount = ManufacturingSupport.money(qty.multiply(unitCost));
     ProductionReceipt receipt = new ProductionReceipt();
     receipt.setReceiptNo(ManufacturingSupport.docNo("PRD"));
@@ -292,12 +329,13 @@ public class WorkOrderService {
         AuditTargetType.WORK_ORDER,
         id,
         Map.of("orderNo", order.getOrderNo(), "receiptNo", receipt.getReceiptNo(), "qty", qty));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional
-  public WorkOrderView close(long id) {
+  public WorkOrderView close(long id, long operatorId) {
     WorkOrder order = lock(id);
+    ensureVisible(order, operatorId);
     if (orderMapper.markClosed(id) == 0) {
       throw new BizException(ErrorCode.WORK_ORDER_STATUS_INVALID);
     }
@@ -306,27 +344,79 @@ public class WorkOrderService {
         AuditTargetType.WORK_ORDER,
         id,
         Map.of("orderNo", order.getOrderNo()));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional(readOnly = true)
-  public PageResult<WorkOrder> page(int page, int size, Long companyId, String status) {
+  public PageResult<WorkOrder> page(
+      int page, int size, Long companyId, String status, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectivePlant = scope.enforcePlant();
     PageQuery query = PageQuery.of(page, size);
     WorkOrderStatus parsed =
         status == null || status.isBlank() ? null : parseStatus(status);
     return PageResult.of(
-        orderMapper.findPage(companyId, parsed, query.offset(), query.size()),
-        orderMapper.countBy(companyId, parsed),
+        orderMapper.findPage(effectiveCompany, effectivePlant, parsed, query.offset(), query.size()),
+        orderMapper.countBy(effectiveCompany, effectivePlant, parsed),
         query.page(),
         query.size());
   }
 
+  /** 工单实际成本与物料标准成本差异（按已完工入库数量计算差异金额）。 */
   @Transactional(readOnly = true)
-  public WorkOrderView detail(long id) {
+  public WorkOrderCostView cost(long id, long operatorId) {
     WorkOrder order =
         orderMapper
             .findById(id)
             .orElseThrow(() -> new BizException(ErrorCode.WORK_ORDER_NOT_FOUND));
+    ensureVisible(order, operatorId);
+    BigDecimal material =
+        order.getMaterialCost() == null ? BigDecimal.ZERO : order.getMaterialCost();
+    BigDecimal labor = order.getLaborCost() == null ? BigDecimal.ZERO : order.getLaborCost();
+    BigDecimal total = material.add(labor);
+    BigDecimal actualUnit =
+        order.getQty().signum() == 0
+            ? BigDecimal.ZERO
+            : total.divide(order.getQty(), 6, RoundingMode.HALF_UP);
+    BigDecimal standard =
+        masterDataQueryFacade
+            .findItem(order.getItemId())
+            .map(ItemBrief::standardCost)
+            .orElse(BigDecimal.ZERO);
+    BigDecimal variancePerUnit = actualUnit.subtract(standard);
+    BigDecimal varianceAmount =
+        variancePerUnit.multiply(
+            order.getReceivedQty() == null ? BigDecimal.ZERO : order.getReceivedQty());
+    String status =
+        variancePerUnit.signum() > 0
+            ? "UNFAVORABLE"
+            : variancePerUnit.signum() < 0 ? "FAVORABLE" : "ON_STANDARD";
+    return new WorkOrderCostView(
+        order.getId(),
+        order.getOrderNo(),
+        order.getQty(),
+        order.getReceivedQty(),
+        material,
+        labor,
+        total,
+        actualUnit,
+        standard == null ? BigDecimal.ZERO : standard,
+        variancePerUnit,
+        ManufacturingSupport.money(varianceAmount),
+        status);
+  }
+
+  @Transactional(readOnly = true)
+  public WorkOrderView detail(long id, long operatorId) {
+    WorkOrder order =
+        orderMapper
+            .findById(id)
+            .orElseThrow(() -> new BizException(ErrorCode.WORK_ORDER_NOT_FOUND));
+    ensureVisible(order, operatorId);
     ItemBrief item = masterDataQueryFacade.findItem(order.getItemId()).orElse(null);
     List<WorkOrderComponent> components = componentMapper.findByWorkOrderId(id);
     Map<Long, ItemBrief> componentItems =
@@ -334,6 +424,14 @@ public class WorkOrderService {
             .findItems(components.stream().map(WorkOrderComponent::getComponentItemId).toList())
             .stream()
             .collect(Collectors.toMap(ItemBrief::id, Function.identity()));
+    List<WorkOrderOperation> operations = operationMapper.findByWorkOrderId(id);
+    Map<Long, WorkCenter> workCenters =
+        operations.isEmpty()
+            ? Map.of()
+            : workCenterMapper
+                .findByIds(operations.stream().map(WorkOrderOperation::getWorkCenterId).distinct().toList())
+                .stream()
+                .collect(Collectors.toMap(WorkCenter::getId, Function.identity()));
     return new WorkOrderView(
         order.getId(),
         order.getOrderNo(),
@@ -346,6 +444,7 @@ public class WorkOrderService {
         order.getQty(),
         order.getStatus(),
         order.getMaterialCost(),
+        order.getLaborCost(),
         order.getReceivedQty(),
         order.getVersion(),
         order.getCreatedAt(),
@@ -394,6 +493,27 @@ public class WorkOrderService {
                         receipt.getAmount(),
                         receipt.getStatus(),
                         receipt.getCreatedAt()))
+            .toList(),
+        operations.stream()
+            .map(
+                operation -> {
+                  WorkCenter center = workCenters.get(operation.getWorkCenterId());
+                  return new WorkOrderOperationView(
+                      operation.getId(),
+                      operation.getOpNo(),
+                      operation.getName(),
+                      operation.getWorkCenterId(),
+                      center == null ? null : center.getCode(),
+                      center == null ? null : center.getName(),
+                      operation.getStatus(),
+                      operation.getPlannedQty(),
+                      operation.getCompletedQty(),
+                      operation.getScrapQty(),
+                      operation.getSetupMinutes(),
+                      operation.getRunMinutesPerUnit(),
+                      operation.getStartedAt(),
+                      operation.getCompletedAt());
+                })
             .toList());
   }
 
@@ -401,6 +521,16 @@ public class WorkOrderService {
     return orderMapper
         .lockById(id)
         .orElseThrow(() -> new BizException(ErrorCode.WORK_ORDER_NOT_FOUND));
+  }
+
+  private void ensurePlant(long companyId, long plantId, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).allowsPlant(companyId, plantId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+  }
+
+  private void ensureVisible(WorkOrder order, long operatorId) {
+    ensurePlant(order.getCompanyId(), order.getPlantId(), operatorId);
   }
 
   private static WorkOrderStatus parseStatus(String status) {

@@ -22,6 +22,7 @@ public interface InventoryTransferMapper extends BaseMapper<InventoryTransfer> {
       """
       <where>
         <if test="companyId != null">AND company_id = #{companyId}</if>
+        <if test="plantId != null">AND (from_plant_id = #{plantId} OR to_plant_id = #{plantId})</if>
         <if test="status != null">AND status = #{status}</if>
       </where>
       """;
@@ -31,13 +32,16 @@ public interface InventoryTransferMapper extends BaseMapper<InventoryTransfer> {
           + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}</script>")
   List<InventoryTransfer> findPage(
       @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
       @Param("status") InventoryTransferStatus status,
       @Param("offset") long offset,
       @Param("size") int size);
 
   @Select("<script>SELECT COUNT(*) FROM inventory_transfer " + SEARCH_CONDITION + "</script>")
   long countBy(
-      @Param("companyId") Long companyId, @Param("status") InventoryTransferStatus status);
+      @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
+      @Param("status") InventoryTransferStatus status);
 
   @Select("SELECT " + COLUMNS + " FROM inventory_transfer WHERE id = #{id}")
   Optional<InventoryTransfer> findById(@Param("id") long id);

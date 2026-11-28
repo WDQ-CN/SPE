@@ -5,6 +5,10 @@ import com.spe.common.page.PageQuery;
 import com.spe.common.page.PageResult;
 import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
+import com.spe.context.masterdata.api.CompanyBrief;
+import com.spe.context.masterdata.api.CurrencyRateQueryFacade;
+import com.spe.context.masterdata.api.CurrencyRateType;
+import com.spe.context.masterdata.api.MasterDataQueryFacade;
 import com.spe.context.procurement.api.PurchaseOrderStatus;
 import com.spe.context.procurement.api.SupplierInvoiceStatus;
 import com.spe.context.procurement.api.events.SupplierInvoiceApprovedEvent;
@@ -47,6 +51,8 @@ public class SupplierInvoiceService {
   private final AuditFacade auditFacade;
   private final EventPublisher eventPublisher;
   private final InvoicePresenter presenter;
+  private final MasterDataQueryFacade masterDataQueryFacade;
+  private final CurrencyRateQueryFacade currencyRateQueryFacade;
 
   @Transactional(readOnly = true)
   public PageResult<InvoiceSummaryView> page(
@@ -89,11 +95,16 @@ public class SupplierInvoiceService {
       throw new BizException(ErrorCode.PAYMENT_BLOCKED, "采购订单当前状态不允许开票");
     }
     String normalizedCurrency = P2pSupport.upper(currency);
-    if (normalizedCurrency != null
-        && !normalizedCurrency.isEmpty()
-        && !order.getCurrency().equals(normalizedCurrency)) {
-      throw new BizException(ErrorCode.PROCUREMENT_CURRENCY_INVALID, "发票币种必须与订单一致");
-    }
+    CompanyBrief company =
+        masterDataQueryFacade
+            .findCompany(order.getCompanyId())
+            .orElseThrow(() -> new BizException(ErrorCode.COMPANY_NOT_FOUND));
+    String invoiceCurrency =
+        normalizedCurrency == null || normalizedCurrency.isEmpty()
+            ? order.getCurrency()
+            : normalizedCurrency;
+    BigDecimal exchangeRate =
+        resolveRate(order.getCompanyId(), company.baseCurrency(), invoiceCurrency, invoiceDate);
     String normalizedInvoiceNo = P2pSupport.required(supplierInvoiceNo, 64, "供应商发票号");
     if (invoiceMapper.countBySupplierAndNo(order.getSupplierId(), normalizedInvoiceNo) > 0) {
       throw new BizException(ErrorCode.SUPPLIER_INVOICE_DUPLICATE);
@@ -114,10 +125,14 @@ public class SupplierInvoiceService {
     invoice.setPoId(poId);
     invoice.setInvoiceDate(invoiceDate);
     invoice.setDueDate(dueDate);
-    invoice.setCurrency(order.getCurrency());
+    invoice.setCurrency(invoiceCurrency);
+    invoice.setExchangeRate(exchangeRate);
     invoice.setNetAmount(normalized.net());
     invoice.setTaxAmount(normalizedTax);
     invoice.setTotalAmount(normalized.net().add(normalizedTax));
+    invoice.setBaseNetAmount(P2pSupport.price(normalized.net().multiply(exchangeRate)));
+    invoice.setBaseTaxAmount(P2pSupport.price(normalizedTax.multiply(exchangeRate)));
+    invoice.setBaseTotalAmount(invoice.getBaseNetAmount().add(invoice.getBaseTaxAmount()));
     invoice.setPaidAmount(BigDecimal.ZERO);
     invoice.setStatus(SupplierInvoiceStatus.RECEIVED);
     invoice.setCreatedBy(operatorId);
@@ -149,6 +164,8 @@ public class SupplierInvoiceService {
     createDetail.put("netAmount", normalized.net());
     createDetail.put("taxAmount", normalizedTax);
     createDetail.put("totalAmount", invoice.getTotalAmount());
+    createDetail.put("exchangeRate", exchangeRate);
+    createDetail.put("baseTotalAmount", invoice.getBaseTotalAmount());
     createDetail.put("matchStatus", match.getStatus());
     auditFacade.record(
         AuditAction.SUPPLIER_INVOICE_CREATE,
@@ -238,6 +255,8 @@ public class SupplierInvoiceService {
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("matchStatus", invoice.getStatus());
     detail.put("totalAmount", invoice.getTotalAmount());
+    detail.put("exchangeRate", invoice.getExchangeRate());
+    detail.put("baseTotalAmount", invoice.getBaseTotalAmount());
     detail.put("comment", AuditDetails.commentSummary(normalizedComment));
     auditFacade.record(
         AuditAction.SUPPLIER_INVOICE_APPROVE,
@@ -249,9 +268,13 @@ public class SupplierInvoiceService {
             id,
             invoice.getCompanyId(),
             invoice.getCurrency(),
+            invoice.getExchangeRate(),
             invoice.getNetAmount(),
             invoice.getTaxAmount(),
             invoice.getTotalAmount(),
+            invoice.getBaseNetAmount(),
+            invoice.getBaseTaxAmount(),
+            invoice.getBaseTotalAmount(),
             invoice.getInvoiceDate()));
     return presenter.invoice(load(id));
   }
@@ -260,6 +283,22 @@ public class SupplierInvoiceService {
     return invoiceMapper
         .findById(id)
         .orElseThrow(() -> new BizException(ErrorCode.SUPPLIER_INVOICE_NOT_FOUND));
+  }
+
+  /** 发票币种→本位币即期汇率；本位币返回 1，外币缺生效汇率则拒绝录入。 */
+  private BigDecimal resolveRate(
+      long companyId, String baseCurrency, String invoiceCurrency, LocalDate date) {
+    if (baseCurrency.equals(invoiceCurrency)) {
+      return BigDecimal.ONE;
+    }
+    return currencyRateQueryFacade
+        .findEffective(companyId, invoiceCurrency, CurrencyRateType.SPOT, date)
+        .map(rate -> rate.rate())
+        .orElseThrow(
+            () ->
+                new BizException(
+                    ErrorCode.PROCUREMENT_FX_RATE_MISSING,
+                    "缺少 " + invoiceCurrency + " 在 " + date + " 的生效汇率"));
   }
 
   private P2pMatchResult runMatch(SupplierInvoice invoice, List<SupplierInvoiceLine> lines) {

@@ -27,6 +27,7 @@ public class SalesQuoteService {
   private final SalesQuoteMapper quoteMapper;
   private final SalesQuoteLineMapper lineMapper;
   private final SalesLineBuilder lineBuilder;
+  private final SalesPriceListGuard priceListGuard;
   private final SalesOrderService orderService;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final SalesPresenter presenter;
@@ -51,6 +52,8 @@ public class SalesQuoteService {
     }
     String normalizedCurrency = SalesSupport.resolveCurrency(company, customer, currency);
     SalesLineBuilder.Result built = lineBuilder.build(commands);
+    priceListGuard.ensureAtLeastListPrice(
+        normalizedCurrency, built.lines(), LocalDate.now(ZoneOffset.UTC));
     SalesQuote quote = new SalesQuote();
     quote.setQuoteNo(SalesSupport.docNo("SQ"));
     quote.setCompanyId(companyId);

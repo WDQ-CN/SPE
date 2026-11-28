@@ -12,6 +12,8 @@ import com.spe.context.supplier.api.SupplierQueryFacade;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -43,6 +45,7 @@ public class PurchaseContractService {
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final SupplierQueryFacade supplierQueryFacade;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional
   public PurchaseContractView create(
@@ -57,6 +60,7 @@ public class PurchaseContractService {
       BigDecimal totalLimitAmount,
       BigDecimal totalLimitQty,
       List<ContractLineCommand> lines) {
+    ensureCompany(companyId, operatorId);
     CompanyBrief company =
         masterDataQueryFacade
             .findCompany(companyId)
@@ -136,12 +140,13 @@ public class PurchaseContractService {
         AuditTargetType.PURCHASE_CONTRACT,
         contract.getId(),
         detail);
-    return detail(contract.getId());
+    return detail(contract.getId(), operatorId);
   }
 
   @Transactional
   public PurchaseContractView activate(long id, long operatorId) {
     PurchaseContract contract = lock(id);
+    ensureCompany(contract.getCompanyId(), operatorId);
     if (contract.getStatus() != PurchaseContractStatus.DRAFT) {
       throw new BizException(ErrorCode.CONTRACT_STATUS_INVALID);
     }
@@ -172,12 +177,13 @@ public class PurchaseContractService {
         AuditTargetType.PURCHASE_CONTRACT,
         id,
         Map.of("contractNo", contract.getContractNo()));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional
-  public PurchaseContractView terminate(long id) {
+  public PurchaseContractView terminate(long id, long operatorId) {
     PurchaseContract contract = lock(id);
+    ensureCompany(contract.getCompanyId(), operatorId);
     if (contract.getStatus() != PurchaseContractStatus.ACTIVE) {
       throw new BizException(ErrorCode.CONTRACT_STATUS_INVALID);
     }
@@ -188,13 +194,14 @@ public class PurchaseContractService {
         AuditTargetType.PURCHASE_CONTRACT,
         id,
         Map.of("contractNo", contract.getContractNo()));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional
   public PurchaseOrderView releaseOrder(
       long id, long operatorId, long plantId, List<ReleaseLineCommand> commands) {
     PurchaseContract contract = lock(id);
+    purchaseOrderService.ensureVisible(contract.getCompanyId(), plantId, operatorId);
     if (contract.getStatus() != PurchaseContractStatus.ACTIVE) {
       throw new BizException(ErrorCode.CONTRACT_STATUS_INVALID);
     }
@@ -297,28 +304,34 @@ public class PurchaseContractService {
             "qty", totalQty,
             "amount", totalAmount));
     // linkContract/linkContractLine 会递增版本；返回创建时的快照会让调用方拿到过期 version。
-    return purchaseOrderService.detail(po.id());
+    return purchaseOrderService.detail(po.id(), operatorId);
   }
 
   @Transactional(readOnly = true)
   public PageResult<PurchaseContract> page(
-      int page, int size, Long companyId, Long supplierId, String status) {
+      int page, int size, Long companyId, Long supplierId, String status, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
     PageQuery query = PageQuery.of(page, size);
     PurchaseContractStatus parsed =
         P2pSupport.parse(PurchaseContractStatus.class, status, "合同状态");
     return PageResult.of(
-        contractMapper.findPage(companyId, supplierId, parsed, query.offset(), query.size()),
-        contractMapper.countBy(companyId, supplierId, parsed),
+        contractMapper.findPage(effectiveCompany, supplierId, parsed, query.offset(), query.size()),
+        contractMapper.countBy(effectiveCompany, supplierId, parsed),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
-  public PurchaseContractView detail(long id) {
+  public PurchaseContractView detail(long id, long operatorId) {
     PurchaseContract contract =
         contractMapper
             .findById(id)
             .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "合同不存在"));
+    ensureCompany(contract.getCompanyId(), operatorId);
     SupplierBrief supplier = supplierQueryFacade.findById(contract.getSupplierId()).orElse(null);
     List<PurchaseContractLine> lines = lineMapper.findByContractId(id);
     Map<Long, ItemBrief> items =
@@ -370,7 +383,12 @@ public class PurchaseContractService {
   }
 
   @Transactional(readOnly = true)
-  public List<ContractConsumptionView> consumption(long id) {
+  public List<ContractConsumptionView> consumption(long id, long operatorId) {
+    PurchaseContract contract =
+        contractMapper
+            .findById(id)
+            .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "合同不存在"));
+    ensureCompany(contract.getCompanyId(), operatorId);
     return consumptionMapper.findByContractId(id).stream()
         .map(
             row ->
@@ -386,10 +404,16 @@ public class PurchaseContractService {
   }
 
   @Transactional(readOnly = true)
-  public List<SupplierPriceView> effectivePrices(long supplierId, Long itemId, LocalDate date) {
+  public List<SupplierPriceView> effectivePrices(
+      Long companyId, long supplierId, Long itemId, LocalDate date, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
     LocalDate effectiveDate = date == null ? LocalDate.now(ZoneOffset.UTC) : date;
     List<SupplierPrice> prices =
-        supplierPriceMapper.findEffective(supplierId, itemId, effectiveDate);
+        supplierPriceMapper.findEffective(effectiveCompany, supplierId, itemId, effectiveDate);
     SupplierBrief supplier = supplierQueryFacade.findById(supplierId).orElse(null);
     Map<Long, ItemBrief> items =
         masterDataQueryFacade
@@ -412,7 +436,9 @@ public class PurchaseContractService {
       Boolean taxIncluded,
       String currency,
       LocalDate validFrom,
-      LocalDate validTo) {
+      LocalDate validTo,
+      long operatorId) {
+    ensureCompany(companyId, operatorId);
     CompanyBrief company =
         masterDataQueryFacade
             .findCompany(companyId)
@@ -488,6 +514,12 @@ public class PurchaseContractService {
         price.getAwardId(),
         price.getStatus(),
         price.getVersion());
+  }
+
+  private void ensureCompany(long companyId, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   private PurchaseContract lock(long id) {

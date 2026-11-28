@@ -19,6 +19,7 @@ public interface InventoryFreezeMapper extends BaseMapper<InventoryFreeze> {
   String SEARCH_CONDITION =
       """
       <where>
+        <if test="companyId != null">AND company_id = #{companyId}</if>
         <if test="warehouseId != null">AND warehouse_id = #{warehouseId}</if>
         <if test="itemId != null">AND item_id = #{itemId}</if>
         <if test="status != null">AND status = #{status}</if>
@@ -29,6 +30,7 @@ public interface InventoryFreezeMapper extends BaseMapper<InventoryFreeze> {
       "<script>SELECT " + COLUMNS + " FROM inventory_freeze " + SEARCH_CONDITION
           + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}</script>")
   List<InventoryFreeze> findPage(
+      @Param("companyId") Long companyId,
       @Param("warehouseId") Long warehouseId,
       @Param("itemId") Long itemId,
       @Param("status") InventoryFreezeStatus status,
@@ -37,12 +39,19 @@ public interface InventoryFreezeMapper extends BaseMapper<InventoryFreeze> {
 
   @Select("<script>SELECT COUNT(*) FROM inventory_freeze " + SEARCH_CONDITION + "</script>")
   long countBy(
+      @Param("companyId") Long companyId,
       @Param("warehouseId") Long warehouseId,
       @Param("itemId") Long itemId,
       @Param("status") InventoryFreezeStatus status);
 
   @Select("SELECT " + COLUMNS + " FROM inventory_freeze WHERE id = #{id}")
   Optional<InventoryFreeze> findById(@Param("id") long id);
+
+  @Select(
+      "SELECT " + COLUMNS + " FROM inventory_freeze"
+          + " WHERE source_type = #{sourceType} AND source_id = #{sourceId} AND status = 'ACTIVE'")
+  List<InventoryFreeze> findActiveBySource(
+      @Param("sourceType") String sourceType, @Param("sourceId") long sourceId);
 
   @Update(
       """

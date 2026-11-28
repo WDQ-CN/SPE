@@ -13,6 +13,8 @@ import com.spe.context.masterdata.api.MasterDataQueryFacade;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -34,6 +36,7 @@ public class FixedAssetService {
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final EventPublisher eventPublisher;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional
   public FixedAssetView create(
@@ -48,6 +51,7 @@ public class FixedAssetService {
       BigDecimal salvageValue,
       Integer usefulLifeMonths,
       String method) {
+    ensureCompany(companyId, operatorId);
     CompanyBrief company =
         masterDataQueryFacade
             .findCompany(companyId)
@@ -98,12 +102,13 @@ public class FixedAssetService {
         AuditTargetType.FIXED_ASSET,
         asset.getId(),
         Map.of("assetNo", asset.getAssetNo(), "cost", asset.getCost(), "life", usefulLifeMonths));
-    return detail(asset.getId());
+    return detail(asset.getId(), operatorId);
   }
 
   @Transactional
   public FixedAssetView capitalize(long id, long operatorId) {
     FixedAsset asset = lock(id);
+    ensureVisible(asset, operatorId);
     if (assetMapper.markCapitalized(id, LocalDateTime.now(ZoneOffset.UTC)) == 0) {
       throw new BizException(ErrorCode.ASSET_STATUS_INVALID);
     }
@@ -116,12 +121,13 @@ public class FixedAssetService {
         AuditTargetType.FIXED_ASSET,
         id,
         Map.of("assetNo", asset.getAssetNo(), "cost", asset.getCost()));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional
-  public FixedAssetView depreciate(long id, String period) {
+  public FixedAssetView depreciate(long id, String period, long operatorId) {
     FixedAsset asset = lock(id);
+    ensureVisible(asset, operatorId);
     if (asset.getStatus() != FixedAssetStatus.ACTIVE) {
       throw new BizException(ErrorCode.ASSET_STATUS_INVALID);
     }
@@ -167,12 +173,13 @@ public class FixedAssetService {
         AuditTargetType.FIXED_ASSET,
         id,
         Map.of("assetNo", asset.getAssetNo(), "period", period, "amount", amount));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional
-  public FixedAssetView dispose(long id, BigDecimal proceeds) {
+  public FixedAssetView dispose(long id, BigDecimal proceeds, long operatorId) {
     FixedAsset asset = lock(id);
+    ensureVisible(asset, operatorId);
     if (asset.getStatus() != FixedAssetStatus.ACTIVE) {
       throw new BizException(ErrorCode.ASSET_STATUS_INVALID);
     }
@@ -206,29 +213,37 @@ public class FixedAssetService {
             "assetNo", asset.getAssetNo(),
             "proceeds", normalizedProceeds,
             "gainLoss", gainLoss));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional(readOnly = true)
-  public PageResult<FixedAsset> page(int page, int size, Long companyId, String status) {
+  public PageResult<FixedAsset> page(
+      int page, int size, Long companyId, String status, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectivePlant = scope.enforcePlant();
     PageQuery query = PageQuery.of(page, size);
     FixedAssetStatus parsed =
         status == null || status.isBlank()
             ? null
             : parseStatus(status);
     return PageResult.of(
-        assetMapper.findPage(companyId, parsed, query.offset(), query.size()),
-        assetMapper.countBy(companyId, parsed),
+        assetMapper.findPage(effectiveCompany, effectivePlant, parsed, query.offset(), query.size()),
+        assetMapper.countBy(effectiveCompany, effectivePlant, parsed),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
-  public FixedAssetView detail(long id) {
+  public FixedAssetView detail(long id, long operatorId) {
     FixedAsset asset =
         assetMapper
             .findById(id)
             .orElseThrow(() -> new BizException(ErrorCode.ASSET_NOT_FOUND));
+    ensureVisible(asset, operatorId);
     return new FixedAssetView(
         asset.getId(),
         asset.getAssetNo(),
@@ -261,6 +276,24 @@ public class FixedAssetService {
                         row.getAccumulatedAfter(),
                         row.getPostedAt()))
             .toList());
+  }
+
+  private void ensureCompany(long companyId, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+  }
+
+  /** 资产有工厂时按工厂校验；公司级资产（plantId 为空）按公司校验。 */
+  private void ensureVisible(FixedAsset asset, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    boolean allowed =
+        asset.getPlantId() == null
+            ? scope.allowsCompany(asset.getCompanyId())
+            : scope.allowsPlant(asset.getCompanyId(), asset.getPlantId());
+    if (!allowed) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   private FixedAsset lock(long id) {

@@ -13,13 +13,14 @@ import org.apache.ibatis.annotations.Update;
 public interface InventoryCountMapper extends BaseMapper<InventoryCount> {
 
   String COLUMNS =
-      "id, count_no, company_id, warehouse_id, status, snapshot_at, counted_by, reviewed_by,"
-          + " reviewed_at, posted_by, posted_at, reason, version, created_at";
+      "id, count_no, company_id, plant_id, warehouse_id, status, snapshot_at, counted_by,"
+          + " reviewed_by, reviewed_at, posted_by, posted_at, reason, version, created_at";
 
   String SEARCH_CONDITION =
       """
       <where>
         <if test="companyId != null">AND company_id = #{companyId}</if>
+        <if test="plantId != null">AND plant_id = #{plantId}</if>
         <if test="warehouseId != null">AND warehouse_id = #{warehouseId}</if>
         <if test="status != null">AND status = #{status}</if>
       </where>
@@ -30,6 +31,7 @@ public interface InventoryCountMapper extends BaseMapper<InventoryCount> {
           + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}</script>")
   List<InventoryCount> findPage(
       @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
       @Param("warehouseId") Long warehouseId,
       @Param("status") InventoryCountStatus status,
       @Param("offset") long offset,
@@ -38,6 +40,7 @@ public interface InventoryCountMapper extends BaseMapper<InventoryCount> {
   @Select("<script>SELECT COUNT(*) FROM inventory_count " + SEARCH_CONDITION + "</script>")
   long countBy(
       @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
       @Param("warehouseId") Long warehouseId,
       @Param("status") InventoryCountStatus status);
 

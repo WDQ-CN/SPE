@@ -14,6 +14,8 @@ import com.spe.context.procurement.api.events.PurchaseReturnedLine;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -23,6 +25,8 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,6 +55,7 @@ public class InventoryService {
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final AuditFacade auditFacade;
   private final InventoryPresenter presenter;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional(readOnly = true)
   public PageResult<InventoryStockView> pageStock(
@@ -61,13 +66,23 @@ public class InventoryService {
       Long warehouseId,
       Long itemId,
       Long lotId,
-      Long locationId) {
+      Long locationId,
+      long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long scopedPlant = scope.enforcePlant();
+    Long scopedWarehouse = scope.enforceWarehouse();
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectivePlant = scopedPlant != null ? scopedPlant : plantId;
+    Long effectiveWarehouse = scopedWarehouse != null ? scopedWarehouse : warehouseId;
     PageQuery query = PageQuery.of(page, size);
     List<InventoryStock> rows =
         stockMapper.findPage(
-            companyId,
-            plantId,
-            warehouseId,
+            effectiveCompany,
+            effectivePlant,
+            effectiveWarehouse,
             itemId,
             lotId,
             locationId,
@@ -75,7 +90,8 @@ public class InventoryService {
             query.size());
     return PageResult.of(
         presenter.stocks(rows),
-        stockMapper.countBy(companyId, plantId, warehouseId, itemId, lotId, locationId),
+        stockMapper.countBy(
+            effectiveCompany, effectivePlant, effectiveWarehouse, itemId, lotId, locationId),
         query.page(),
         query.size());
   }
@@ -90,7 +106,17 @@ public class InventoryService {
       Long lotId,
       Long locationId,
       String sourceType,
-      Long sourceId) {
+      Long sourceId,
+      long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long scopedPlant = scope.enforcePlant();
+    Long scopedWarehouse = scope.enforceWarehouse();
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectivePlant = scopedPlant != null ? scopedPlant : null;
+    Long effectiveWarehouse = scopedWarehouse != null ? scopedWarehouse : warehouseId;
     PageQuery query = PageQuery.of(page, size);
     String normalizedSource =
         sourceType == null || sourceType.isBlank()
@@ -98,8 +124,9 @@ public class InventoryService {
             : sourceType.trim().toUpperCase(Locale.ROOT);
     List<InventoryMovement> rows =
         movementMapper.findPage(
-            companyId,
-            warehouseId,
+            effectiveCompany,
+            effectivePlant,
+            effectiveWarehouse,
             itemId,
             lotId,
             locationId,
@@ -110,12 +137,20 @@ public class InventoryService {
     return PageResult.of(
         presenter.movements(rows),
         movementMapper.countBy(
-            companyId, warehouseId, itemId, lotId, locationId, normalizedSource, sourceId),
+            effectiveCompany,
+            effectivePlant,
+            effectiveWarehouse,
+            itemId,
+            lotId,
+            locationId,
+            normalizedSource,
+            sourceId),
         query.page(),
         query.size());
   }
 
   @EventListener
+  @Order(Ordered.HIGHEST_PRECEDENCE)
   @Transactional
   public void onGoodsReceived(GoodsReceivedEvent event) {
     record(

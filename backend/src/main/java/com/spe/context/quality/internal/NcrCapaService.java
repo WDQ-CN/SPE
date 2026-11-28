@@ -5,12 +5,15 @@ import com.spe.common.page.PageQuery;
 import com.spe.common.page.PageResult;
 import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
+import com.spe.context.inventory.api.InventoryQualityHoldFacade;
 import com.spe.context.quality.api.events.CapaOpenedEvent;
 import com.spe.context.quality.api.events.CapaVerifiedEvent;
 import com.spe.context.quality.api.events.NcrOpenedEvent;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -27,8 +30,10 @@ public class NcrCapaService {
   private final NcrMapper ncrMapper;
   private final CapaMapper capaMapper;
   private final InspectionOrderMapper inspectionMapper;
+  private final InventoryQualityHoldFacade qualityHoldFacade;
   private final EventPublisher eventPublisher;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional
   public NcrView create(
@@ -39,6 +44,7 @@ public class NcrCapaService {
       String lotNo,
       BigDecimal qty,
       String defect) {
+    ensureCompany(companyId, operatorId);
     if (defect == null || defect.isBlank()) {
       throw new BizException(ErrorCode.NCR_STATUS_INVALID, "缺陷描述不能为空");
     }
@@ -66,11 +72,12 @@ public class NcrCapaService {
   }
 
   @Transactional
-  public NcrView dispose(long id, String disposition, String reason) {
+  public NcrView dispose(long id, String disposition, String reason, long operatorId) {
     Ncr ncr =
         ncrMapper
             .lockById(id)
             .orElseThrow(() -> new BizException(ErrorCode.NCR_NOT_FOUND));
+    ensureCompany(ncr.getCompanyId(), operatorId);
     if (ncr.getStatus() != NcrStatus.OPEN) {
       throw new BizException(ErrorCode.NCR_STATUS_INVALID);
     }
@@ -78,28 +85,101 @@ public class NcrCapaService {
       throw new BizException(ErrorCode.NCR_STATUS_INVALID, "处置原因不能为空");
     }
     NcrDisposition parsed = parseDisposition(disposition);
-    if (ncrMapper.markDispositioned(id, parsed, reason.trim(), LocalDateTime.now(ZoneOffset.UTC))
+    if (ncrMapper.markPendingApproval(
+            id, parsed, reason.trim(), operatorId, LocalDateTime.now(ZoneOffset.UTC))
         == 0) {
       throw new BizException(ErrorCode.NCR_STATUS_INVALID);
-    }
-    if (parsed == NcrDisposition.DEVIATE && ncr.getInspectionId() != null
-        && inspectionMapper.markDeviated(ncr.getInspectionId()) == 0) {
-      throw new BizException(ErrorCode.NCR_STATUS_INVALID, "检验单状态不允许偏离处置");
     }
     auditFacade.record(
         AuditAction.NCR_DISPOSITION,
         AuditTargetType.NCR,
         id,
-        Map.of("ncrNo", ncr.getNcrNo(), "disposition", parsed, "reason", reason));
+        Map.of(
+            "ncrNo", ncr.getNcrNo(),
+            "disposition", parsed,
+            "reason", reason,
+            "proposedBy", operatorId));
     return view(ncrMapper.findById(id).orElseThrow());
   }
 
+  /** 审批处置：PENDING_APPROVAL → DISPOSITIONED；DEVIATE 同时放行检验与质量隔离。 */
   @Transactional
-  public NcrView close(long id) {
+  public NcrView approveDisposition(long id, long operatorId) {
     Ncr ncr =
         ncrMapper
             .lockById(id)
             .orElseThrow(() -> new BizException(ErrorCode.NCR_NOT_FOUND));
+    ensureCompany(ncr.getCompanyId(), operatorId);
+    if (ncr.getStatus() != NcrStatus.PENDING_APPROVAL) {
+      throw new BizException(ErrorCode.NCR_STATUS_INVALID, "仅待审批的处置可审批");
+    }
+    if (ncr.getProposedBy() != null && ncr.getProposedBy() == operatorId) {
+      throw new BizException(ErrorCode.NCR_APPROVAL_SOD);
+    }
+    if (ncr.getDisposition() == null) {
+      throw new BizException(ErrorCode.NCR_STATUS_INVALID, "处置方式缺失");
+    }
+    if (ncrMapper.markDispositionApproved(
+            id, operatorId, LocalDateTime.now(ZoneOffset.UTC))
+        == 0) {
+      throw new BizException(ErrorCode.NCR_STATUS_INVALID);
+    }
+    NcrDisposition parsed = ncr.getDisposition();
+    if (parsed == NcrDisposition.DEVIATE && ncr.getInspectionId() != null
+        && inspectionMapper.markDeviated(ncr.getInspectionId()) == 0) {
+      throw new BizException(ErrorCode.NCR_STATUS_INVALID, "检验单状态不允许偏离处置");
+    }
+    if (parsed == NcrDisposition.DEVIATE && ncr.getInspectionId() != null) {
+      // 偏离接收意味着放行使用，解除收货质量隔离；返工/报废/退货继续冻结。
+      qualityHoldFacade.releaseInspectionHold(ncr.getInspectionId());
+    }
+    auditFacade.record(
+        AuditAction.NCR_DISPOSITION_APPROVE,
+        AuditTargetType.NCR,
+        id,
+        Map.of(
+            "ncrNo", ncr.getNcrNo(),
+            "disposition", parsed,
+            "reason", ncr.getReason(),
+            "approvedBy", operatorId));
+    return view(ncrMapper.findById(id).orElseThrow());
+  }
+
+  /** 驳回处置：PENDING_APPROVAL → OPEN，清空提议；原因留痕。 */
+  @Transactional
+  public NcrView rejectDisposition(long id, String reason, long operatorId) {
+    if (reason == null || reason.isBlank()) {
+      throw new BizException(ErrorCode.NCR_STATUS_INVALID, "驳回原因不能为空");
+    }
+    Ncr ncr =
+        ncrMapper
+            .lockById(id)
+            .orElseThrow(() -> new BizException(ErrorCode.NCR_NOT_FOUND));
+    ensureCompany(ncr.getCompanyId(), operatorId);
+    if (ncr.getStatus() != NcrStatus.PENDING_APPROVAL) {
+      throw new BizException(ErrorCode.NCR_STATUS_INVALID, "仅待审批的处置可驳回");
+    }
+    if (ncr.getProposedBy() != null && ncr.getProposedBy() == operatorId) {
+      throw new BizException(ErrorCode.NCR_APPROVAL_SOD);
+    }
+    if (ncrMapper.markDispositionRejected(id, reason.trim()) == 0) {
+      throw new BizException(ErrorCode.NCR_STATUS_INVALID);
+    }
+    auditFacade.record(
+        AuditAction.NCR_DISPOSITION_REJECT,
+        AuditTargetType.NCR,
+        id,
+        Map.of("ncrNo", ncr.getNcrNo(), "reason", reason.trim()));
+    return view(ncrMapper.findById(id).orElseThrow());
+  }
+
+  @Transactional
+  public NcrView close(long id, long operatorId) {
+    Ncr ncr =
+        ncrMapper
+            .lockById(id)
+            .orElseThrow(() -> new BizException(ErrorCode.NCR_NOT_FOUND));
+    ensureCompany(ncr.getCompanyId(), operatorId);
     if (ncrMapper.markClosed(id, LocalDateTime.now(ZoneOffset.UTC)) == 0) {
       throw new BizException(ErrorCode.NCR_STATUS_INVALID);
     }
@@ -118,6 +198,7 @@ public class NcrCapaService {
         ncrMapper
             .findById(ncrId)
             .orElseThrow(() -> new BizException(ErrorCode.NCR_NOT_FOUND));
+    ensureCompany(ncr.getCompanyId(), operatorId);
     if (actionPlan == null || actionPlan.isBlank()) {
       throw new BizException(ErrorCode.CAPA_STATUS_INVALID, "CAPA 措施计划不能为空");
     }
@@ -147,6 +228,7 @@ public class NcrCapaService {
         capaMapper
             .lockById(id)
             .orElseThrow(() -> new BizException(ErrorCode.CAPA_NOT_FOUND));
+    ensureCompany(capa.getCompanyId(), operatorId);
     if (capaMapper.markVerified(id, operatorId, LocalDateTime.now(ZoneOffset.UTC)) == 0) {
       throw new BizException(ErrorCode.CAPA_STATUS_INVALID);
     }
@@ -161,11 +243,12 @@ public class NcrCapaService {
   }
 
   @Transactional
-  public CapaView closeCapa(long id) {
+  public CapaView closeCapa(long id, long operatorId) {
     Capa capa =
         capaMapper
             .lockById(id)
             .orElseThrow(() -> new BizException(ErrorCode.CAPA_NOT_FOUND));
+    ensureCompany(capa.getCompanyId(), operatorId);
     if (capaMapper.markClosed(id, LocalDateTime.now(ZoneOffset.UTC)) == 0) {
       throw new BizException(ErrorCode.CAPA_STATUS_INVALID);
     }
@@ -178,37 +261,59 @@ public class NcrCapaService {
   }
 
   @Transactional(readOnly = true)
-  public PageResult<Ncr> pageNcr(int page, int size, Long companyId, String status) {
+  public PageResult<Ncr> pageNcr(
+      int page, int size, Long companyId, String status, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
     PageQuery query = PageQuery.of(page, size);
     NcrStatus parsed = parseNcrStatus(status);
     return PageResult.of(
-        ncrMapper.findPage(companyId, parsed, query.offset(), query.size()),
-        ncrMapper.countBy(companyId, parsed),
+        ncrMapper.findPage(effectiveCompany, parsed, query.offset(), query.size()),
+        ncrMapper.countBy(effectiveCompany, parsed),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
-  public NcrView ncrDetail(long id) {
-    return view(
-        ncrMapper.findById(id).orElseThrow(() -> new BizException(ErrorCode.NCR_NOT_FOUND)));
+  public NcrView ncrDetail(long id, long operatorId) {
+    Ncr ncr =
+        ncrMapper.findById(id).orElseThrow(() -> new BizException(ErrorCode.NCR_NOT_FOUND));
+    ensureCompany(ncr.getCompanyId(), operatorId);
+    return view(ncr);
   }
 
   @Transactional(readOnly = true)
-  public PageResult<Capa> pageCapa(int page, int size, Long companyId, String status) {
+  public PageResult<Capa> pageCapa(
+      int page, int size, Long companyId, String status, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
     PageQuery query = PageQuery.of(page, size);
     CapaStatus parsed = parseCapaStatus(status);
     return PageResult.of(
-        capaMapper.findPage(companyId, parsed, query.offset(), query.size()),
-        capaMapper.countBy(companyId, parsed),
+        capaMapper.findPage(effectiveCompany, parsed, query.offset(), query.size()),
+        capaMapper.countBy(effectiveCompany, parsed),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
-  public CapaView capaDetail(long id) {
-    return view(
-        capaMapper.findById(id).orElseThrow(() -> new BizException(ErrorCode.CAPA_NOT_FOUND)));
+  public CapaView capaDetail(long id, long operatorId) {
+    Capa capa =
+        capaMapper.findById(id).orElseThrow(() -> new BizException(ErrorCode.CAPA_NOT_FOUND));
+    ensureCompany(capa.getCompanyId(), operatorId);
+    return view(capa);
+  }
+
+  private void ensureCompany(long companyId, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   private static NcrView view(Ncr ncr) {
@@ -227,6 +332,11 @@ public class NcrCapaService {
         ncr.getStatus(),
         ncr.getDisposition(),
         ncr.getReason(),
+        ncr.getProposedBy(),
+        ncr.getProposedAt(),
+        ncr.getApprovedBy(),
+        ncr.getApprovedAt(),
+        ncr.getRejectReason(),
         ncr.getCreatedAt(),
         ncr.getDispositionedAt(),
         ncr.getClosedAt());

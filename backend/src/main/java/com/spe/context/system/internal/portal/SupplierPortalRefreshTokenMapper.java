@@ -24,4 +24,9 @@ public interface SupplierPortalRefreshTokenMapper extends BaseMapper<SupplierPor
       "UPDATE supplier_portal_refresh_token SET revoked_at = CURRENT_TIMESTAMP(3)"
           + " WHERE id = #{id} AND revoked_at IS NULL")
   int revoke(@Param("id") long id);
+
+  @Update(
+      "UPDATE supplier_portal_refresh_token SET revoked_at = CURRENT_TIMESTAMP(3)"
+          + " WHERE portal_user_id = #{portalUserId} AND revoked_at IS NULL")
+  int revokeAllForUser(@Param("portalUserId") long portalUserId);
 }

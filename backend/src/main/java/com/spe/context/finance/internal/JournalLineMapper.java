@@ -50,4 +50,52 @@ public interface JournalLineMapper extends BaseMapper<JournalLine> {
       @Param("accountIds") Collection<Long> accountIds);
 
   record AccountTotals(long accountId, BigDecimal debitTotal, BigDecimal creditTotal) {}
+
+  /**
+   * 现金类科目的期间发生额，按凭证来源汇总（现金流量表直接法）。
+   *
+   * <p>调用方必须传入非空现金科目集合；这里不做空集合兜底，避免误扫全表。
+   */
+  @Select(
+      """
+      <script>
+      SELECT e.source_type AS sourceType,
+             COALESCE(SUM(l.debit), 0) AS debitTotal,
+             COALESCE(SUM(l.credit), 0) AS creditTotal
+      FROM finance_journal_line l
+      JOIN finance_journal_entry e ON e.id = l.entry_id
+      WHERE e.company_id = #{companyId} AND e.status = 'POSTED'
+        AND l.account_id IN
+        <foreach collection="accountIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        <if test="from != null">AND e.entry_date &gt;= #{from}</if>
+        <if test="to != null">AND e.entry_date &lt;= #{to}</if>
+      GROUP BY e.source_type
+      ORDER BY e.source_type
+      </script>
+      """)
+  List<CashMovement> cashMovements(
+      @Param("companyId") long companyId,
+      @Param("accountIds") Collection<Long> accountIds,
+      @Param("from") LocalDate from,
+      @Param("to") LocalDate to);
+
+  record CashMovement(String sourceType, BigDecimal debitTotal, BigDecimal creditTotal) {}
+
+  /** 期初现金余额：截止 before（不含）的现金类科目借方净额。 */
+  @Select(
+      """
+      <script>
+      SELECT COALESCE(SUM(l.debit - l.credit), 0)
+      FROM finance_journal_line l
+      JOIN finance_journal_entry e ON e.id = l.entry_id
+      WHERE e.company_id = #{companyId} AND e.status = 'POSTED'
+        AND e.entry_date &lt; #{before}
+        AND l.account_id IN
+        <foreach collection="accountIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+      </script>
+      """)
+  BigDecimal cashBalanceBefore(
+      @Param("companyId") long companyId,
+      @Param("accountIds") Collection<Long> accountIds,
+      @Param("before") LocalDate before);
 }

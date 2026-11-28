@@ -42,10 +42,12 @@ public class InventoryAllocationController {
   public Result<PageResult<InventoryReservation>> listReservations(
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
+      @RequestParam(required = false) Long companyId,
       @RequestParam(required = false) Long warehouseId,
       @RequestParam(required = false) Long itemId,
       @RequestParam(required = false) @Size(max = 16) String status) {
-    return Result.ok(allocationService.pageReservations(page, size, warehouseId, itemId, status));
+    return Result.ok(
+        allocationService.pageReservations(page, size, companyId, warehouseId, itemId, status));
   }
 
   @PostMapping("/reservations")
@@ -85,10 +87,12 @@ public class InventoryAllocationController {
   public Result<PageResult<InventoryFreeze>> listFreezes(
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
+      @RequestParam(required = false) Long companyId,
       @RequestParam(required = false) Long warehouseId,
       @RequestParam(required = false) Long itemId,
       @RequestParam(required = false) @Size(max = 16) String status) {
-    return Result.ok(allocationService.pageFreezes(page, size, warehouseId, itemId, status));
+    return Result.ok(
+        allocationService.pageFreezes(page, size, companyId, warehouseId, itemId, status));
   }
 
   @PostMapping("/freezes")

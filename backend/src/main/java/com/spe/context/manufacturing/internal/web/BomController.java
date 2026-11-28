@@ -36,8 +36,9 @@ public class BomController {
   public Result<PageResult<BomHeader>> list(
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
-      @RequestParam long companyId) {
-    return Result.ok(bomService.page(page, size, companyId));
+      @RequestParam long companyId,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(bomService.page(page, size, companyId, operator.uid()));
   }
 
   @PostMapping
@@ -59,12 +60,14 @@ public class BomController {
   }
 
   @GetMapping("/{id}")
-  public Result<BomView> detail(@PathVariable long id) {
-    return Result.ok(bomService.detail(id));
+  public Result<BomView> detail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(bomService.detail(id, operator.uid()));
   }
 
   @PostMapping("/{id}/activate")
-  public Result<BomView> activate(@PathVariable long id) {
-    return Result.ok(bomService.activate(id));
+  public Result<BomView> activate(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(bomService.activate(id, operator.uid()));
   }
 }

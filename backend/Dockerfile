@@ -20,6 +20,10 @@ RUN ./mvnw -B -q -DskipTests package
 
 # 运行阶段：仅 JRE（体积小、无编译工具链）
 FROM eclipse-temurin:21-jre-alpine
+# OSV 镜像核对（2026-11-14）：基础镜像自带的 zlib 1.3.2-r1 命中 ALPINE-CVE-2026-4738
+# （Alpine v3.24 仓库已有修复版 1.4-r0）。基础镜像按 SEC-6 只钉次版本线，构建时全量升级
+# 已安装包以取得补丁级更新；未来基础镜像刷新后这一层自然变成 no-op。
+RUN apk upgrade --no-cache
 RUN addgroup -S spe && adduser -S spe -G spe
 WORKDIR /app
 COPY --from=build /build/target/spe-backend-*.jar app.jar

@@ -23,6 +23,7 @@ public class WorkOrder {
   private BigDecimal qty;
   private WorkOrderStatus status;
   private BigDecimal materialCost;
+  private BigDecimal laborCost;
   private BigDecimal receivedQty;
   private Integer version;
   private Long createdBy;

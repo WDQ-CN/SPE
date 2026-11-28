@@ -5,6 +5,9 @@ import com.spe.common.page.PageQuery;
 import com.spe.common.page.PageResult;
 import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
+import com.spe.context.masterdata.api.CompanyBrief;
+import com.spe.context.masterdata.api.CurrencyRateQueryFacade;
+import com.spe.context.masterdata.api.CurrencyRateType;
 import com.spe.context.masterdata.api.CustomerBrief;
 import com.spe.context.masterdata.api.CustomerCreditFacade;
 import com.spe.context.masterdata.api.ItemBrief;
@@ -37,6 +40,7 @@ public class SalesInvoiceService {
   private final SalesOrderLineMapper orderLineMapper;
   private final CustomerCreditFacade customerCreditFacade;
   private final MasterDataQueryFacade masterDataQueryFacade;
+  private final CurrencyRateQueryFacade currencyRateQueryFacade;
   private final EventPublisher eventPublisher;
   private final AuditFacade auditFacade;
 
@@ -66,6 +70,23 @@ public class SalesInvoiceService {
             .findCustomer(order.getCustomerId())
             .filter(CustomerBrief::active)
             .orElseThrow(() -> new BizException(ErrorCode.CUSTOMER_NOT_FOUND));
+    CompanyBrief company =
+        masterDataQueryFacade
+            .findCompany(order.getCompanyId())
+            .orElseThrow(() -> new BizException(ErrorCode.COMPANY_NOT_FOUND));
+    LocalDate businessDate = LocalDate.now(ZoneOffset.UTC);
+    BigDecimal exchangeRate =
+        company.baseCurrency().equals(order.getCurrency())
+            ? BigDecimal.ONE
+            : currencyRateQueryFacade
+                .findEffective(
+                    order.getCompanyId(), order.getCurrency(), CurrencyRateType.SPOT, businessDate)
+                .map(rate -> rate.rate())
+                .orElseThrow(
+                    () ->
+                        new BizException(
+                            ErrorCode.SALES_FX_RATE_MISSING,
+                            "缺少 " + order.getCurrency() + " 在 " + businessDate + " 的生效汇率"));
 
     SalesInvoice invoice = new SalesInvoice();
     invoice.setInvoiceNo(SalesSupport.docNo("SI"));
@@ -73,6 +94,7 @@ public class SalesInvoiceService {
     invoice.setCustomerId(order.getCustomerId());
     invoice.setOrderId(orderId);
     invoice.setCurrency(order.getCurrency());
+    invoice.setExchangeRate(exchangeRate);
     invoice.setStatus(SalesInvoiceStatus.ISSUED);
     invoice.setPaidAmount(BigDecimal.ZERO);
     invoice.setDueDate(dueDate);
@@ -125,6 +147,9 @@ public class SalesInvoiceService {
     invoice.setNetAmount(SalesSupport.money(netTotal));
     invoice.setTaxAmount(SalesSupport.money(taxTotal));
     invoice.setTotalAmount(total);
+    invoice.setBaseNetAmount(SalesSupport.money(invoice.getNetAmount().multiply(exchangeRate)));
+    invoice.setBaseTaxAmount(SalesSupport.money(invoice.getTaxAmount().multiply(exchangeRate)));
+    invoice.setBaseTotalAmount(invoice.getBaseNetAmount().add(invoice.getBaseTaxAmount()));
     invoiceMapper.updateById(invoice);
 
     customerCreditFacade.increaseUsed(customer.id(), total);
@@ -134,10 +159,14 @@ public class SalesInvoiceService {
             invoice.getCompanyId(),
             invoice.getCustomerId(),
             invoice.getCurrency(),
+            exchangeRate,
             invoice.getNetAmount(),
             invoice.getTaxAmount(),
             total,
-            LocalDate.now(ZoneOffset.UTC)));
+            invoice.getBaseNetAmount(),
+            invoice.getBaseTaxAmount(),
+            invoice.getBaseTotalAmount(),
+            businessDate));
     auditFacade.record(
         AuditAction.SALES_INVOICE_ISSUE,
         AuditTargetType.SALES_INVOICE,
@@ -187,10 +216,14 @@ public class SalesInvoiceService {
         customer == null ? null : customer.name(),
         invoice.getOrderId(),
         invoice.getCurrency(),
+        invoice.getExchangeRate(),
         invoice.getStatus(),
         invoice.getNetAmount(),
         invoice.getTaxAmount(),
         invoice.getTotalAmount(),
+        invoice.getBaseNetAmount(),
+        invoice.getBaseTaxAmount(),
+        invoice.getBaseTotalAmount(),
         invoice.getPaidAmount(),
         invoice.getIssuedAt(),
         invoice.getDueDate(),
@@ -234,7 +267,12 @@ public class SalesInvoiceService {
     BigDecimal daysOver90 = BigDecimal.ZERO;
     List<ArAgingView.Row> rows = new java.util.ArrayList<>();
     for (SalesInvoice invoice : invoices) {
-      BigDecimal outstanding = invoice.getTotalAmount().subtract(invoice.getPaidAmount());
+      // 账龄统一按本位币列示：未收 = (价税合计 - 已收) × 发票汇率（已收以发票币种累计）。
+      BigDecimal rate =
+          invoice.getExchangeRate() == null ? BigDecimal.ONE : invoice.getExchangeRate();
+      BigDecimal outstanding =
+          SalesSupport.money(
+              invoice.getTotalAmount().subtract(invoice.getPaidAmount()).multiply(rate));
       if (outstanding.signum() <= 0) {
         continue;
       }

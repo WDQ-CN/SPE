@@ -490,6 +490,19 @@ class ApprovalApiIntegrationTest extends AbstractIntegrationTest {
     return id;
   }
 
+  @Test
+  @DisplayName("维度名快照列与模板上限一致（100 字），长名维度不会在定稿时超列宽")
+  void dimensionSnapshotNameAllowsTemplateMaxLength() {
+    Long length =
+        jdbcTemplate.queryForObject(
+            "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS"
+                + " WHERE TABLE_SCHEMA = DATABASE()"
+                + " AND TABLE_NAME = 'task_supplier_dimension_result'"
+                + " AND COLUMN_NAME = 'dimension_name'",
+            Long.class);
+    assertThat(length).isEqualTo(100L);
+  }
+
   private long insertSupplier(String code) { return TestFixtures.insertSupplier(jdbcTemplate, code, "供应商 " + code, "P4 API"); }
 
   private List<NotificationSummary> notifications(long receiverId, String type, String marker) {

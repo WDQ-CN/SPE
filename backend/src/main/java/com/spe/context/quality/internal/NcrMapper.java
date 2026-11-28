@@ -16,6 +16,7 @@ public interface NcrMapper extends BaseMapper<Ncr> {
   String COLUMNS =
       "id, ncr_no, company_id, source_type, source_id, inspection_id, item_id, supplier_id,"
           + " lot_no, qty, defect, status, disposition, reason, created_by, created_at,"
+          + " proposed_by, proposed_at, approved_by, approved_at, reject_reason,"
           + " dispositioned_at, closed_at";
 
   String SEARCH_CONDITION =
@@ -50,15 +51,38 @@ public interface NcrMapper extends BaseMapper<Ncr> {
   @Update(
       """
       UPDATE ncr
-      SET status = 'DISPOSITIONED', disposition = #{disposition}, reason = #{reason},
-          dispositioned_at = #{now}
+      SET status = 'PENDING_APPROVAL', disposition = #{disposition}, reason = #{reason},
+          proposed_by = #{operatorId}, proposed_at = #{now},
+          approved_by = NULL, approved_at = NULL, reject_reason = NULL
       WHERE id = #{id} AND status = 'OPEN'
       """)
-  int markDispositioned(
+  int markPendingApproval(
       @Param("id") long id,
       @Param("disposition") NcrDisposition disposition,
       @Param("reason") String reason,
+      @Param("operatorId") long operatorId,
       @Param("now") LocalDateTime now);
+
+  @Update(
+      """
+      UPDATE ncr
+      SET status = 'DISPOSITIONED', approved_by = #{operatorId}, approved_at = #{now},
+          dispositioned_at = #{now}, reject_reason = NULL
+      WHERE id = #{id} AND status = 'PENDING_APPROVAL'
+      """)
+  int markDispositionApproved(
+      @Param("id") long id, @Param("operatorId") long operatorId, @Param("now") LocalDateTime now);
+
+  @Update(
+      """
+      UPDATE ncr
+      SET status = 'OPEN', disposition = NULL, reason = NULL,
+          proposed_by = NULL, proposed_at = NULL, approved_by = NULL, approved_at = NULL,
+          reject_reason = #{rejectReason}
+      WHERE id = #{id} AND status = 'PENDING_APPROVAL'
+      """)
+  int markDispositionRejected(
+      @Param("id") long id, @Param("rejectReason") String rejectReason);
 
   @Update(
       """

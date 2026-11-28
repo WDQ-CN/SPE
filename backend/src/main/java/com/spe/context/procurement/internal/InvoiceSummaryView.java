@@ -17,9 +17,11 @@ public record InvoiceSummaryView(
     String poDocNo,
     LocalDate invoiceDate,
     String currency,
+    BigDecimal exchangeRate,
     BigDecimal netAmount,
     BigDecimal taxAmount,
     BigDecimal totalAmount,
+    BigDecimal baseTotalAmount,
     BigDecimal paidAmount,
     SupplierInvoiceStatus status,
     int version) {}

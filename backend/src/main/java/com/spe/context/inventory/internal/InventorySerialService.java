@@ -8,7 +8,10 @@ import com.spe.common.web.ErrorCode;
 import com.spe.context.masterdata.api.ItemBrief;
 import com.spe.context.masterdata.api.LocationBrief;
 import com.spe.context.masterdata.api.MasterDataQueryFacade;
+import com.spe.context.masterdata.api.PlantBrief;
 import com.spe.context.masterdata.api.WarehouseBrief;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import com.spe.context.supplier.api.SupplierBrief;
 import com.spe.context.supplier.api.SupplierQueryFacade;
 import java.util.Collection;
@@ -31,6 +34,7 @@ public class InventorySerialService {
   private final InventoryLotMapper lotMapper;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final SupplierQueryFacade supplierQueryFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   private static final String SOURCE_GOODS_RECEIPT = "GOODS_RECEIPT";
 
@@ -59,6 +63,16 @@ public class InventorySerialService {
     serial.setSourceId(sourceId);
     serial.setSourceLineId(sourceLineId);
     serial.setWarehouseId(warehouseId);
+    WarehouseBrief warehouse =
+        masterDataQueryFacade
+            .findWarehouse(warehouseId)
+            .orElseThrow(() -> new BizException(ErrorCode.WAREHOUSE_NOT_FOUND));
+    PlantBrief plant =
+        masterDataQueryFacade
+            .findPlant(warehouse.plantId())
+            .orElseThrow(() -> new BizException(ErrorCode.PLANT_NOT_FOUND));
+    serial.setCompanyId(plant.companyId());
+    serial.setPlantId(plant.id());
     serial.setLocationId(locationId);
     serial.setStatus(InventorySerialStatus.IN_STOCK);
     serial.setVersion(0);
@@ -116,22 +130,57 @@ public class InventorySerialService {
 
   @Transactional(readOnly = true)
   public PageResult<InventorySerialView> page(
-      int page, int size, Long itemId, Long lotId, String status, String keyword) {
+      int page,
+      int size,
+      Long companyId,
+      Long warehouseId,
+      Long itemId,
+      Long lotId,
+      String status,
+      String keyword,
+      long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long scopedPlant = scope.enforcePlant();
+    Long scopedWarehouse = scope.enforceWarehouse();
+    if (scopedWarehouse != null
+        && warehouseId != null
+        && !scopedWarehouse.equals(warehouseId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectiveWarehouse = scopedWarehouse != null ? scopedWarehouse : warehouseId;
     PageQuery query = PageQuery.of(page, size);
     InventorySerialStatus parsed = parseStatus(status);
     String like = normalizeKeyword(keyword);
     List<InventorySerial> rows =
-        serialMapper.findPage(itemId, lotId, parsed, like, query.offset(), query.size());
+        serialMapper.findPage(
+            effectiveCompany,
+            scopedPlant,
+            effectiveWarehouse,
+            itemId,
+            lotId,
+            parsed,
+            like,
+            query.offset(),
+            query.size());
     return PageResult.of(
-        views(rows), serialMapper.countBy(itemId, lotId, parsed, like), query.page(), query.size());
+        views(rows),
+        serialMapper.countBy(
+            effectiveCompany, scopedPlant, effectiveWarehouse, itemId, lotId, parsed, like),
+        query.page(),
+        query.size());
   }
 
   @Transactional(readOnly = true)
-  public SerialTraceView trace(long id) {
+  public SerialTraceView trace(long id, long operatorId) {
     InventorySerial serial =
         serialMapper
             .findById(id)
             .orElseThrow(() -> new BizException(ErrorCode.INVENTORY_SERIAL_DUPLICATE));
+    ensureVisible(serial, operatorId);
     return new SerialTraceView(
         views(List.of(serial)).get(0),
         movementSerialMapper.findMovements(id).stream()
@@ -146,6 +195,19 @@ public class InventorySerialService {
                         row.sourceId(),
                         row.occurredAt()))
             .toList());
+  }
+
+  private void ensureVisible(InventorySerial serial, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (scope.isAll()) {
+      return;
+    }
+    if (serial.getCompanyId() == null
+        || serial.getPlantId() == null
+        || !scope.allowsWarehouse(
+            serial.getCompanyId(), serial.getPlantId(), serial.getWarehouseId())) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   private List<InventorySerialView> views(List<InventorySerial> rows) {

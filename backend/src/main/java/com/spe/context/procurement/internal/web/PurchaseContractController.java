@@ -47,8 +47,9 @@ public class PurchaseContractController {
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
       @RequestParam(required = false) Long companyId,
       @RequestParam(required = false) Long supplierId,
-      @RequestParam(required = false) @Size(max = 16) String status) {
-    return Result.ok(contractService.page(page, size, companyId, supplierId, status));
+      @RequestParam(required = false) @Size(max = 16) String status,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(contractService.page(page, size, companyId, supplierId, status, operator.uid()));
   }
 
   @PostMapping("/contracts")
@@ -83,8 +84,9 @@ public class PurchaseContractController {
   }
 
   @GetMapping("/contracts/{id}")
-  public Result<PurchaseContractView> detail(@PathVariable long id) {
-    return Result.ok(contractService.detail(id));
+  public Result<PurchaseContractView> detail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(contractService.detail(id, operator.uid()));
   }
 
   @PostMapping("/contracts/{id}/activate")
@@ -94,8 +96,9 @@ public class PurchaseContractController {
   }
 
   @PostMapping("/contracts/{id}/terminate")
-  public Result<PurchaseContractView> terminate(@PathVariable long id) {
-    return Result.ok(contractService.terminate(id));
+  public Result<PurchaseContractView> terminate(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(contractService.terminate(id, operator.uid()));
   }
 
   @PostMapping("/contracts/{id}/release-order")
@@ -117,22 +120,27 @@ public class PurchaseContractController {
   }
 
   @GetMapping("/contracts/{id}/consumption")
-  public Result<List<ContractConsumptionView>> consumption(@PathVariable long id) {
-    return Result.ok(contractService.consumption(id));
+  public Result<List<ContractConsumptionView>> consumption(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(contractService.consumption(id, operator.uid()));
   }
 
   @GetMapping("/supplier-prices")
   public Result<List<SupplierPriceView>> effectivePrices(
+      @RequestParam(required = false) Long companyId,
       @RequestParam long supplierId,
       @RequestParam(required = false) Long itemId,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-          LocalDate date) {
-    return Result.ok(contractService.effectivePrices(supplierId, itemId, date));
+          LocalDate date,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(
+        contractService.effectivePrices(companyId, supplierId, itemId, date, operator.uid()));
   }
 
   @PostMapping("/supplier-prices")
   public Result<SupplierPriceView> createSupplierPrice(
-      @Valid @RequestBody CreateSupplierPriceRequest request) {
+      @Valid @RequestBody CreateSupplierPriceRequest request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
     return Result.ok(
         contractService.createSupplierPrice(
             request.companyId(),
@@ -144,6 +152,7 @@ public class PurchaseContractController {
             request.taxIncluded(),
             request.currency(),
             request.validFrom(),
-            request.validTo()));
+            request.validTo(),
+            operator.uid()));
   }
 }

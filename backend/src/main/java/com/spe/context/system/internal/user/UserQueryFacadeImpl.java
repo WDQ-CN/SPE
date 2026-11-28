@@ -53,6 +53,14 @@ public class UserQueryFacadeImpl implements UserQueryFacade {
     return sysUserMapper.findEnabledIdsByRoles(roles);
   }
 
+  @Override
+  public List<Long> findEnabledIdsByRolesAndCompany(Collection<Role> roles, Long companyId) {
+    if (roles == null || roles.isEmpty()) {
+      return List.of();
+    }
+    return sysUserMapper.findEnabledIdsByRolesAndCompany(roles, companyId);
+  }
+
   private static UserBrief toBrief(SysUser user) {
     return new UserBrief(
         user.getId(),

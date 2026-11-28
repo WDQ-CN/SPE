@@ -11,7 +11,8 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface WorkflowNodeMapper extends BaseMapper<WorkflowNode> {
 
-  String COLUMNS = "id, definition_id, seq_no, name, approver_role";
+  String COLUMNS =
+      "id, definition_id, seq_no, name, approver_role, sla_minutes, escalation_role";
 
   @Select(
       "SELECT " + COLUMNS + " FROM workflow_node WHERE definition_id = #{definitionId}"

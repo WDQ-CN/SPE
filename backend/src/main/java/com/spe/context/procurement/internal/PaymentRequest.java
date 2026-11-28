@@ -22,6 +22,11 @@ public class PaymentRequest {
   private Long invoiceId;
   private BigDecimal amount;
   private String currency;
+  private BigDecimal exchangeRate;
+  private BigDecimal baseAmount;
+  private BigDecimal paymentExchangeRate;
+  private BigDecimal bankBaseAmount;
+  private BigDecimal fxGainLoss;
   private PaymentRequestStatus status;
   private Long requestedBy;
   private Long approvedBy;

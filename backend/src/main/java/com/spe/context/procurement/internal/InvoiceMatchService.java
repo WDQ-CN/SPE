@@ -31,6 +31,8 @@ public class InvoiceMatchService {
     BigDecimal maxQtyVariance = BigDecimal.ZERO;
     BigDecimal maxAmountVariance = BigDecimal.ZERO;
     List<String> reasons = new ArrayList<>();
+    BigDecimal rate =
+        invoice.getExchangeRate() == null ? BigDecimal.ONE : invoice.getExchangeRate();
 
     for (SupplierInvoiceLine line : lines) {
       PurchaseOrderLine poLine =
@@ -38,7 +40,10 @@ public class InvoiceMatchService {
               .findByIdAndPo(line.getPoLineId(), invoice.getPoId())
               .orElseThrow(
                   () -> new BizException(ErrorCode.SUPPLIER_INVOICE_LINE_INVALID, "发票行不属于该订单"));
-      BigDecimal priceVariance = line.getUnitPrice().subtract(poLine.getPrice()).abs();
+      // 发票单价按发票汇率折回本位币后与 PO 本位币单价比较，外币价差不会被误判为超差。
+      BigDecimal unitPriceBase =
+          line.getUnitPrice().multiply(rate).setScale(6, java.math.RoundingMode.HALF_UP);
+      BigDecimal priceVariance = unitPriceBase.subtract(poLine.getPrice()).abs();
       BigDecimal priceAllowed =
           poLine.getPrice().multiply(priceTolerance.getPercent()).max(priceTolerance.getAbsolute());
       if (priceVariance.compareTo(priceAllowed) > 0) {

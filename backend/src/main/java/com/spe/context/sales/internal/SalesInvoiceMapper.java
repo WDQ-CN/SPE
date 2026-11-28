@@ -15,8 +15,9 @@ import org.apache.ibatis.annotations.Update;
 public interface SalesInvoiceMapper extends BaseMapper<SalesInvoice> {
 
   String COLUMNS =
-      "id, invoice_no, company_id, customer_id, order_id, currency, status, net_amount,"
-          + " tax_amount, total_amount, paid_amount, issued_at, due_date, remark, version,"
+      "id, invoice_no, company_id, customer_id, order_id, currency, exchange_rate, status,"
+          + " net_amount, tax_amount, total_amount, base_net_amount, base_tax_amount,"
+          + " base_total_amount, paid_amount, issued_at, due_date, remark, version,"
           + " created_by, created_at";
 
   String SEARCH_CONDITION =
@@ -60,8 +61,8 @@ public interface SalesInvoiceMapper extends BaseMapper<SalesInvoice> {
   @Update(
       """
       UPDATE sales_invoice
-      SET paid_amount = paid_amount + #{amount},
-          status = CASE WHEN paid_amount + #{amount} >= total_amount THEN 'PAID' ELSE 'PARTIAL' END,
+      SET status = CASE WHEN paid_amount + #{amount} >= total_amount THEN 'PAID' ELSE 'PARTIAL' END,
+          paid_amount = paid_amount + #{amount},
           version = version + 1
       WHERE id = #{id} AND status IN ('ISSUED','PARTIAL')
         AND paid_amount + #{amount} <= total_amount
@@ -72,4 +73,12 @@ public interface SalesInvoiceMapper extends BaseMapper<SalesInvoice> {
       "UPDATE sales_invoice SET status = 'VOID', version = version + 1"
           + " WHERE id = #{id} AND status = 'ISSUED'")
   int markVoid(@Param("id") long id);
+
+  /** 截至 asOf 的已开票总额（不含作废，按本位币），供 AR 子账对账（FIN-004/FIN-007）。 */
+  @Select(
+      "SELECT COALESCE(SUM(base_total_amount), 0) FROM sales_invoice"
+          + " WHERE company_id = #{companyId} AND status IN ('ISSUED','PARTIAL','PAID')"
+          + " AND issued_at < DATE_ADD(#{asOf}, INTERVAL 1 DAY)")
+  BigDecimal sumIssuedTotalAsOf(
+      @Param("companyId") long companyId, @Param("asOf") LocalDate asOf);
 }

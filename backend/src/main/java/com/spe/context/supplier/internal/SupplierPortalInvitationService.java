@@ -99,4 +99,54 @@ public class SupplierPortalInvitationService {
   public record InvitationCreated(String token, LocalDateTime expiresAt) {}
 
   public record InvitationAccepted(long portalUserId, long supplierId) {}
+
+  @Transactional(readOnly = true)
+  public java.util.List<SupplierPortalInvitationView> list(long supplierId) {
+    return invitationMapper.findBySupplierId(supplierId).stream()
+        .map(SupplierPortalInvitationView::of)
+        .toList();
+  }
+
+  /** 撤销 PENDING 邀请；已接受历史不可撤销。 */
+  @Transactional
+  public SupplierPortalInvitationView revoke(long id, long operatorId) {
+    SupplierPortalInvitation invitation =
+        invitationMapper
+            .lockById(id)
+            .orElseThrow(() -> new BizException(ErrorCode.SUPPLIER_PORTAL_INVITATION_INVALID));
+    if (invitationMapper.markRevoked(id) == 0) {
+      throw new BizException(ErrorCode.SUPPLIER_PORTAL_INVITATION_INVALID);
+    }
+    auditFacade.record(
+        AuditAction.SUPPLIER_PORTAL_INVITATION_REVOKE,
+        AuditTargetType.SUPPLIER_PORTAL_INVITATION,
+        id,
+        Map.of("supplierId", invitation.getSupplierId(), "operatorId", operatorId));
+    invitation =
+        invitationMapper.lockById(id).orElse(invitation);
+    return SupplierPortalInvitationView.of(invitation);
+  }
+
+  /** 重发：作废旧 PENDING 后签发新 Token；已接受邀请不可重发。 */
+  @Transactional
+  public InvitationCreated resend(long id, long operatorId, Integer ttlHours) {
+    SupplierPortalInvitation invitation =
+        invitationMapper
+            .lockById(id)
+            .orElseThrow(() -> new BizException(ErrorCode.SUPPLIER_PORTAL_INVITATION_INVALID));
+    if (invitation.getStatus() == SupplierPortalInvitationStatus.ACCEPTED) {
+      throw new BizException(ErrorCode.SUPPLIER_PORTAL_INVITATION_INVALID, "邀请已接受，不能重发");
+    }
+    if (invitation.getStatus() == SupplierPortalInvitationStatus.PENDING) {
+      invitationMapper.markRevoked(id);
+    }
+    InvitationCreated created =
+        createInvitation(invitation.getSupplierId(), operatorId, ttlHours);
+    auditFacade.record(
+        AuditAction.SUPPLIER_PORTAL_INVITATION_RESEND,
+        AuditTargetType.SUPPLIER_PORTAL_INVITATION,
+        id,
+        Map.of("supplierId", invitation.getSupplierId(), "replacementExpiresAt", created.expiresAt()));
+    return created;
+  }
 }

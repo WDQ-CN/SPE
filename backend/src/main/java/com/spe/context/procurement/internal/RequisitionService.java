@@ -8,6 +8,7 @@ import com.spe.context.masterdata.api.CompanyBrief;
 import com.spe.context.masterdata.api.ItemBrief;
 import com.spe.context.masterdata.api.MasterDataQueryFacade;
 import com.spe.context.procurement.api.ApprovalDocType;
+import com.spe.context.procurement.api.ProcurementBudgetGuard;
 import com.spe.context.procurement.api.RequisitionStatus;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditDetails;
@@ -15,6 +16,7 @@ import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -41,6 +43,7 @@ public class RequisitionService {
   private final PurchaseRequisitionLineMapper lineMapper;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final ApprovalMatrixService approvalMatrixService;
+  private final ProcurementBudgetGuard budgetGuard;
   private final AuditFacade auditFacade;
   private final ProcurementPresenter presenter;
 
@@ -145,6 +148,12 @@ public class RequisitionService {
     // 提交时先确认金额有审批规则：没有规则应在此刻失败，而不是等到审批人点开才发现（2217）。
     P2pApprovalRule rule =
         approvalMatrixService.resolve(ApprovalDocType.PR, current.getCompanyId(), current.getAmount());
+    // PR 阶段只做公司级预算预检（不占用）；PO 审批才正式占用公司/工厂预算。
+    budgetGuard.checkRequisitionBudget(
+        current.getCompanyId(),
+        current.getCurrency(),
+        current.getAmount(),
+        LocalDate.now(ZoneOffset.UTC));
     if (requisitionMapper.submit(id, operatorId, version) == 0) {
       throw conflictOrStatus(id, RequisitionStatus.DRAFT, version);
     }

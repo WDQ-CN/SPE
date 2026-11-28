@@ -66,7 +66,12 @@ class ProjectTimesheetApiIntegrationTest extends AbstractIntegrationTest {
                         "otherAmount", 0)),
                 admin));
     long budgetId = budget.path("budgets").get(0).path("id").asLong();
-    performOk(authed(post("/api/projects/budgets/" + budgetId + "/approve"), admin));
+    // 预算审批同样有 SoD：创建人不能自批
+    mockMvc
+        .perform(authed(post("/api/projects/budgets/" + budgetId + "/approve"), admin))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value(4004));
+    performOk(authed(post("/api/projects/budgets/" + budgetId + "/approve"), approver));
 
     mockMvc
         .perform(authed(post("/api/projects/" + projectId + "/approve"), admin))

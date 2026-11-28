@@ -41,6 +41,18 @@ public class NotificationService {
   /** W4：下期验证数据已回填（通知负责人与创建人；类型名受 V12 的 VARCHAR(30) 约束）。 */
   public static final String TYPE_CORRECTIVE_VERIFY_READY = "CORRECTIVE_VERIFY_READY";
 
+  /** BI-007：工作流节点超时升级（通知升级后的角色）。 */
+  public static final String TYPE_WORKFLOW_SLA_ESCALATED =
+      com.spe.context.notify.api.NotifyFacade.TYPE_WORKFLOW_SLA_ESCALATED;
+
+  /** QMS-007：供应商证书到期主动预警。 */
+  public static final String TYPE_SUPPLIER_CERTIFICATE_EXPIRING =
+      com.spe.context.notify.api.NotifyFacade.TYPE_SUPPLIER_CERTIFICATE_EXPIRING;
+
+  /** INT-012：集成投递差异告警。 */
+  public static final String TYPE_INTEGRATION_DELIVERY_ALERT =
+      com.spe.context.notify.api.NotifyFacade.TYPE_INTEGRATION_DELIVERY_ALERT;
+
   private final NotificationMapper notificationMapper;
 
   /** 构造一条未读通知（唯一实现点，03 §51 P3-18）：字段口径不再散在 7 个监听器里。 */

@@ -25,9 +25,13 @@ public class SupplierInvoice {
   private LocalDate invoiceDate;
   private LocalDate dueDate;
   private String currency;
+  private BigDecimal exchangeRate;
   private BigDecimal netAmount;
   private BigDecimal taxAmount;
   private BigDecimal totalAmount;
+  private BigDecimal baseNetAmount;
+  private BigDecimal baseTaxAmount;
+  private BigDecimal baseTotalAmount;
   private BigDecimal paidAmount;
   private SupplierInvoiceStatus status;
   private Long createdBy;

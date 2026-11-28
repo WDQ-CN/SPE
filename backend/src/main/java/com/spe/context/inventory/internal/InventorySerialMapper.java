@@ -14,12 +14,15 @@ import org.apache.ibatis.annotations.Update;
 public interface InventorySerialMapper extends BaseMapper<InventorySerial> {
 
   String COLUMNS =
-      "id, serial_no, item_id, lot_id, supplier_id, source_type, source_id, source_line_id,"
-          + " warehouse_id, location_id, status, version, created_at, updated_at";
+      "id, company_id, plant_id, serial_no, item_id, lot_id, supplier_id, source_type, source_id,"
+          + " source_line_id, warehouse_id, location_id, status, version, created_at, updated_at";
 
   String SEARCH_CONDITION =
       """
       <where>
+        <if test="companyId != null">AND company_id = #{companyId}</if>
+        <if test="plantId != null">AND plant_id = #{plantId}</if>
+        <if test="warehouseId != null">AND warehouse_id = #{warehouseId}</if>
         <if test="itemId != null">AND item_id = #{itemId}</if>
         <if test="lotId != null">AND lot_id = #{lotId}</if>
         <if test="status != null">AND status = #{status}</if>
@@ -31,6 +34,9 @@ public interface InventorySerialMapper extends BaseMapper<InventorySerial> {
       "<script>SELECT " + COLUMNS + " FROM inventory_serial " + SEARCH_CONDITION
           + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}</script>")
   List<InventorySerial> findPage(
+      @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
+      @Param("warehouseId") Long warehouseId,
       @Param("itemId") Long itemId,
       @Param("lotId") Long lotId,
       @Param("status") InventorySerialStatus status,
@@ -40,6 +46,9 @@ public interface InventorySerialMapper extends BaseMapper<InventorySerial> {
 
   @Select("<script>SELECT COUNT(*) FROM inventory_serial " + SEARCH_CONDITION + "</script>")
   long countBy(
+      @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
+      @Param("warehouseId") Long warehouseId,
       @Param("itemId") Long itemId,
       @Param("lotId") Long lotId,
       @Param("status") InventorySerialStatus status,

@@ -37,7 +37,11 @@ import tools.jackson.databind.ObjectMapper;
 @TestPropertySource(
     properties = {
       "app.jwt.secret=spe-integration-test-secret-0123456789abcdef",
-      "app.integration.webhook.allow-private-targets=true"
+      "app.integration.webhook.allow-private-targets=true",
+      "app.api.rate-limit.enabled=false",
+      // 集成/对账扫描默认开启会在 10 分钟后对测试库发真实通知与审计，污染按目标断言的用例
+      "app.integration.reconciliation-enabled=false",
+      "app.quality.certificate-expiry-alert-enabled=false"
     })
 public abstract class AbstractIntegrationTest {
 

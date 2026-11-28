@@ -16,6 +16,7 @@ public class InventoryCount {
 
   private String countNo;
   private Long companyId;
+  private Long plantId;
   private Long warehouseId;
   private InventoryCountStatus status;
   private LocalDateTime snapshotAt;

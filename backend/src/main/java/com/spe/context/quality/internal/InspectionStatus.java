@@ -6,5 +6,6 @@ public enum InspectionStatus {
   IN_PROGRESS,
   PASSED,
   FAILED,
-  DEVIATED
+  DEVIATED,
+  CANCELED
 }

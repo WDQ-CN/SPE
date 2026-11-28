@@ -108,6 +108,7 @@ public class SupplierAuctionPortalService {
                 : lowest.subtract(lot.getMinDecrement());
     return new PortalAuctionStateView(
         event.getStatus(),
+        lot.getId(),
         now,
         event.getEndAt(),
         remainingMs,

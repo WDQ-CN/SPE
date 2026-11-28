@@ -2,6 +2,7 @@ package com.spe.context.supplier.internal;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -31,4 +32,19 @@ public interface SupplierPortalInvitationMapper extends BaseMapper<SupplierPorta
       @Param("id") long id,
       @Param("portalUserId") long portalUserId,
       @Param("now") LocalDateTime now);
+
+  @Select(
+      "SELECT " + COLUMNS + " FROM supplier_portal_invitation"
+          + " WHERE supplier_id = #{supplierId} ORDER BY id DESC LIMIT 50")
+  List<SupplierPortalInvitation> findBySupplierId(@Param("supplierId") long supplierId);
+
+  @Select("SELECT " + COLUMNS + " FROM supplier_portal_invitation WHERE id = #{id} FOR UPDATE")
+  Optional<SupplierPortalInvitation> lockById(@Param("id") long id);
+
+  @Update(
+      """
+      UPDATE supplier_portal_invitation SET status = 'REVOKED'
+      WHERE id = #{id} AND status = 'PENDING'
+      """)
+  int markRevoked(@Param("id") long id);
 }

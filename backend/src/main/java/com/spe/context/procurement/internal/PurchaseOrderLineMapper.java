@@ -21,6 +21,39 @@ public interface PurchaseOrderLineMapper extends BaseMapper<PurchaseOrderLine> {
   @Select("SELECT " + COLUMNS + " FROM purchase_order_line WHERE po_id = #{poId} ORDER BY line_no")
   List<PurchaseOrderLine> findByPoId(@Param("poId") long poId);
 
+  /** MRP 在途：已审批/已发送/部分收货订单的未收货数量。 */
+  @Select(
+      """
+      SELECT COALESCE(SUM(l.qty - l.received_qty), 0)
+      FROM purchase_order_line l
+      JOIN purchase_order o ON o.id = l.po_id
+      WHERE o.company_id = #{companyId} AND o.plant_id = #{plantId} AND l.item_id = #{itemId}
+        AND o.status IN ('APPROVED', 'SENT', 'PARTIAL_RECEIVED')
+        AND l.qty > l.received_qty
+      """)
+  BigDecimal sumOpenQty(
+      @Param("companyId") long companyId,
+      @Param("plantId") long plantId,
+      @Param("itemId") long itemId);
+
+  @Select(
+      """
+      <script>
+      SELECT l.item_id AS itemId, COALESCE(SUM(l.qty - l.received_qty), 0) AS openQty
+      FROM purchase_order_line l
+      JOIN purchase_order o ON o.id = l.po_id
+      WHERE o.company_id = #{companyId}
+        AND o.status IN ('APPROVED', 'SENT', 'PARTIAL_RECEIVED')
+        AND l.qty > l.received_qty
+        AND l.item_id IN
+        <foreach collection="itemIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+      GROUP BY l.item_id
+      </script>
+      """)
+  java.util.List<ItemOpenOrderQty> sumOpenQtyByCompany(
+      @Param("companyId") long companyId,
+      @Param("itemIds") java.util.Collection<Long> itemIds);
+
   @Select("SELECT " + COLUMNS + " FROM purchase_order_line WHERE id = #{id} AND po_id = #{poId}")
   Optional<PurchaseOrderLine> findByIdAndPo(@Param("id") long id, @Param("poId") long poId);
 

@@ -38,8 +38,9 @@ public class FixedAssetController {
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
       @RequestParam(required = false) Long companyId,
-      @RequestParam(required = false) @Size(max = 16) String status) {
-    return Result.ok(assetService.page(page, size, companyId, status));
+      @RequestParam(required = false) @Size(max = 16) String status,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(assetService.page(page, size, companyId, status, operator.uid()));
   }
 
   @PostMapping
@@ -62,8 +63,9 @@ public class FixedAssetController {
   }
 
   @GetMapping("/{id}")
-  public Result<FixedAssetView> detail(@PathVariable long id) {
-    return Result.ok(assetService.detail(id));
+  public Result<FixedAssetView> detail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(assetService.detail(id, operator.uid()));
   }
 
   @PostMapping("/{id}/capitalize")
@@ -74,13 +76,17 @@ public class FixedAssetController {
 
   @PostMapping("/{id}/depreciate")
   public Result<FixedAssetView> depreciate(
-      @PathVariable long id, @Valid @RequestBody AssetRequests.Depreciate request) {
-    return Result.ok(assetService.depreciate(id, request.period()));
+      @PathVariable long id,
+      @Valid @RequestBody AssetRequests.Depreciate request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(assetService.depreciate(id, request.period(), operator.uid()));
   }
 
   @PostMapping("/{id}/dispose")
   public Result<FixedAssetView> dispose(
-      @PathVariable long id, @Valid @RequestBody AssetRequests.Dispose request) {
-    return Result.ok(assetService.dispose(id, request.proceeds()));
+      @PathVariable long id,
+      @Valid @RequestBody AssetRequests.Dispose request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(assetService.dispose(id, request.proceeds(), operator.uid()));
   }
 }

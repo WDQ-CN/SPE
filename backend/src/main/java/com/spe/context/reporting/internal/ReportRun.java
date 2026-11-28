@@ -24,5 +24,8 @@ public class ReportRun {
   private String errorMessage;
   private Long durationMs;
   private Long requestedBy;
+  private LocalDateTime startedAt;
+  private Integer attempts;
+  private LocalDateTime expiresAt;
   private LocalDateTime createdAt;
 }

@@ -94,6 +94,32 @@ app:
       # SSRF 防线：默认拒绝回环/RFC1918/CGNAT 目标；云元数据（169.254.169.254、fe80::/10）始终拒绝。
       # 本地联调可设 true（仅放开私网与回环），生产不要打开。
       allow-private-targets: ${WEBHOOK_ALLOW_PRIVATE_TARGETS:false}
+    # outbox 定时派发：默认关闭（本地/测试不产生后台外呼）；生产设置
+    # OUTBOX_DISPATCH_ENABLED=true 启用。调度锁保证多实例只有一个派发者。
+    outbox-dispatch-enabled: ${OUTBOX_DISPATCH_ENABLED:false}
+    outbox-dispatch-interval-ms: ${OUTBOX_DISPATCH_INTERVAL_MS:60000}
+    outbox-dispatch-initial-delay-ms: ${OUTBOX_DISPATCH_INITIAL_DELAY_MS:10000}
+    # 集成对账扫描（INT-012）：每日一次检查死信/失败投递/超时待发，差异非零按日去重告警。
+    reconciliation-enabled: ${INTEGRATION_RECONCILIATION_ENABLED:true}
+    reconciliation-interval-ms: ${INTEGRATION_RECONCILIATION_INTERVAL_MS:86400000}
+    reconciliation-initial-delay-ms: ${INTEGRATION_RECONCILIATION_INITIAL_DELAY_MS:600000}
+    reconciliation-stale-minutes: ${INTEGRATION_RECONCILIATION_STALE_MINUTES:30}
+  reporting:
+    # 异步报表 worker：默认启用；测试/离线环境可关闭。
+    worker-enabled: ${REPORT_WORKER_ENABLED:true}
+    worker-interval-ms: ${REPORT_WORKER_INTERVAL_MS:15000}
+    worker-initial-delay-ms: ${REPORT_WORKER_INITIAL_DELAY_MS:15000}
+    cleanup-cron: ${REPORT_CLEANUP_CRON:0 0 3 * * *}
+    # 周期调度 worker：默认启用；测试/离线环境可关闭。
+    schedule-enabled: ${REPORT_SCHEDULE_ENABLED:true}
+    schedule-interval-ms: ${REPORT_SCHEDULE_INTERVAL_MS:60000}
+    schedule-initial-delay-ms: ${REPORT_SCHEDULE_INITIAL_DELAY_MS:30000}
+  quality:
+    # QMS-007：供应商级证书存在过期类型时阻断 PO 发送（可按环境关闭）。
+    block-po-on-expired-certificate: ${QUALITY_BLOCK_PO_ON_EXPIRED_CERTIFICATE:true}
+  sales:
+    # E3：销售订单确认时的最低毛利率（0~0.9；0 表示不校验）。
+    min-margin-rate: ${SALES_MIN_MARGIN_RATE:0.10}
   # 登录失败限流（03 §16 的 SEC-5；参数外化见 03 §18）。四项都可按环境覆盖——
   # 阈值是运行期策略，改一个数字不该重新构建镜像；不写则回落代码默认值，行为与优化前一致。
   # 门户出价频控（56 §11）：按门户账号+竞价固定窗口；单机内存实现，多实例需改网关/Redis。

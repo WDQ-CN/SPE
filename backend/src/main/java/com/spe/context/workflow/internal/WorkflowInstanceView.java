@@ -25,7 +25,21 @@ public record WorkflowInstanceView(
       int seqNo,
       String approverRole,
       WorkflowTaskStatus status,
+      LocalDateTime dueAt,
+      LocalDateTime escalatedAt,
+      Long assignedUserId,
+      LocalDateTime transferredAt,
+      String transferReason,
       Long actedBy,
       LocalDateTime actedAt,
-      String opinion) {}
+      String opinion,
+      List<Signature> signatures) {
+
+    public record Signature(
+        long id,
+        long userId,
+        WorkflowSignatureStatus status,
+        LocalDateTime actedAt,
+        String opinion) {}
+  }
 }

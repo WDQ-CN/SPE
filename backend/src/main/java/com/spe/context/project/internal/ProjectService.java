@@ -12,6 +12,8 @@ import com.spe.context.project.api.events.ProjectApprovedEvent;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -30,10 +32,12 @@ public class ProjectService {
   private final ProjectMapper projectMapper;
   private final ProjectWbsMapper wbsMapper;
   private final ProjectBudgetMapper budgetMapper;
+  private final ProjectMilestoneMapper milestoneMapper;
   private final ProjectCostMapper costMapper;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final EventPublisher eventPublisher;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional
   public ProjectView create(
@@ -42,10 +46,12 @@ public class ProjectService {
       Long customerId,
       String name,
       String currency,
+      BigDecimal contractAmount,
       BigDecimal defaultLaborRate,
       LocalDate startDate,
       LocalDate endDate,
       Long managerId) {
+    ensureCompany(companyId, operatorId);
     CompanyBrief company =
         masterDataQueryFacade
             .findCompany(companyId)
@@ -70,6 +76,9 @@ public class ProjectService {
     if (defaultLaborRate != null && defaultLaborRate.signum() < 0) {
       throw new BizException(ErrorCode.PROJECT_STATUS_INVALID, "人工费率不能为负");
     }
+    if (contractAmount != null && contractAmount.signum() < 0) {
+      throw new BizException(ErrorCode.PROJECT_STATUS_INVALID, "合同金额不能为负");
+    }
     if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
       throw new BizException(ErrorCode.PROJECT_STATUS_INVALID, "项目结束日期不能早于开始日期");
     }
@@ -80,6 +89,8 @@ public class ProjectService {
     project.setName(name.trim());
     project.setCurrency(normalizedCurrency);
     project.setBudgetAmount(BigDecimal.ZERO);
+    project.setContractAmount(contractAmount == null ? BigDecimal.ZERO : contractAmount);
+    project.setRevenueRecognized(BigDecimal.ZERO);
     project.setDefaultLaborRate(defaultLaborRate == null ? BigDecimal.ZERO : defaultLaborRate);
     project.setStatus(ProjectStatus.DRAFT);
     project.setStartDate(startDate);
@@ -93,12 +104,13 @@ public class ProjectService {
         AuditTargetType.PROJECT,
         project.getId(),
         Map.of("projectNo", project.getProjectNo(), "name", project.getName()));
-    return detail(project.getId());
+    return detail(project.getId(), operatorId);
   }
 
   @Transactional
   public ProjectView approve(long id, long operatorId) {
     Project project = lock(id);
+    ensureCompany(project.getCompanyId(), operatorId);
     if (project.getCreatedBy() == operatorId) {
       throw new BizException(ErrorCode.PROCUREMENT_SOD_VIOLATION);
     }
@@ -112,12 +124,13 @@ public class ProjectService {
         AuditTargetType.PROJECT,
         id,
         Map.of("projectNo", project.getProjectNo()));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional
-  public ProjectView activate(long id) {
+  public ProjectView activate(long id, long operatorId) {
     Project project = lock(id);
+    ensureCompany(project.getCompanyId(), operatorId);
     if (projectMapper.markActive(id) == 0) {
       throw new BizException(ErrorCode.PROJECT_STATUS_INVALID);
     }
@@ -126,12 +139,13 @@ public class ProjectService {
         AuditTargetType.PROJECT,
         id,
         Map.of("projectNo", project.getProjectNo()));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional
-  public ProjectView close(long id) {
+  public ProjectView close(long id, long operatorId) {
     Project project = lock(id);
+    ensureCompany(project.getCompanyId(), operatorId);
     if (projectMapper.markClosed(id, LocalDateTime.now(ZoneOffset.UTC)) == 0) {
       throw new BizException(ErrorCode.PROJECT_STATUS_INVALID);
     }
@@ -140,16 +154,22 @@ public class ProjectService {
         AuditTargetType.PROJECT,
         id,
         Map.of("projectNo", project.getProjectNo()));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional
   public ProjectView addWbs(
-      long projectId, Long parentId, String code, String name, BigDecimal budget) {
+      long projectId,
+      Long parentId,
+      String code,
+      String name,
+      BigDecimal budget,
+      long operatorId) {
     Project project =
         projectMapper
             .findById(projectId)
             .orElseThrow(() -> new BizException(ErrorCode.PROJECT_NOT_FOUND));
+    ensureCompany(project.getCompanyId(), operatorId);
     if (project.getStatus() == ProjectStatus.CLOSED) {
       throw new BizException(ErrorCode.PROJECT_STATUS_INVALID);
     }
@@ -169,7 +189,7 @@ public class ProjectService {
     wbs.setBudget(budget == null ? BigDecimal.ZERO : budget);
     wbs.setStatus(WbsStatus.OPEN);
     wbsMapper.insert(wbs);
-    return detail(projectId);
+    return detail(projectId, operatorId);
   }
 
   @Transactional
@@ -185,6 +205,7 @@ public class ProjectService {
         projectMapper
             .findById(projectId)
             .orElseThrow(() -> new BizException(ErrorCode.PROJECT_NOT_FOUND));
+    ensureCompany(project.getCompanyId(), operatorId);
     if (project.getStatus() == ProjectStatus.CLOSED) {
       throw new BizException(ErrorCode.PROJECT_STATUS_INVALID);
     }
@@ -202,47 +223,71 @@ public class ProjectService {
     budget.setStatus(ProjectBudgetStatus.DRAFT);
     budget.setCreatedBy(operatorId);
     budgetMapper.insert(budget);
-    return detail(projectId);
+    return detail(projectId, operatorId);
   }
 
   @Transactional
   public ProjectView approveBudget(long budgetId, long operatorId) {
+    ProjectBudget preview =
+        budgetMapper
+            .findById(budgetId)
+            .orElseThrow(() -> new BizException(ErrorCode.PROJECT_NOT_FOUND, "预算不存在"));
+    Project project =
+        projectMapper
+            .lockById(preview.getProjectId())
+            .orElseThrow(() -> new BizException(ErrorCode.PROJECT_NOT_FOUND));
+    ensureCompany(project.getCompanyId(), operatorId);
+    if (project.getStatus() == ProjectStatus.CLOSED) {
+      throw new BizException(ErrorCode.PROJECT_STATUS_INVALID, "已关闭项目不能审批预算");
+    }
     ProjectBudget budget =
         budgetMapper
             .lockById(budgetId)
             .orElseThrow(() -> new BizException(ErrorCode.PROJECT_NOT_FOUND, "预算不存在"));
+    if (budget.getCreatedBy() != null && budget.getCreatedBy() == operatorId) {
+      throw new BizException(ErrorCode.PROCUREMENT_SOD_VIOLATION);
+    }
     if (budgetMapper.markApproved(budgetId, operatorId, LocalDateTime.now(ZoneOffset.UTC)) == 0) {
       throw new BizException(ErrorCode.PROJECT_STATUS_INVALID);
     }
-    projectMapper.updateBudget(budget.getProjectId(), budget.getTotalAmount());
+    if (projectMapper.updateBudget(budget.getProjectId(), budget.getTotalAmount()) == 0) {
+      throw new BizException(ErrorCode.PROJECT_STATUS_INVALID);
+    }
     auditFacade.record(
         AuditAction.PROJECT_BUDGET_APPROVE,
         AuditTargetType.PROJECT_BUDGET,
         budgetId,
         Map.of("projectId", budget.getProjectId(), "total", budget.getTotalAmount()));
-    return detail(budget.getProjectId());
+    return detail(budget.getProjectId(), operatorId);
   }
 
   @Transactional(readOnly = true)
-  public PageResult<Project> page(int page, int size, Long companyId, String status) {
+  public PageResult<Project> page(
+      int page, int size, Long companyId, String status, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
     PageQuery query = PageQuery.of(page, size);
     ProjectStatus parsed =
         status == null || status.isBlank()
             ? null
             : parseStatus(status);
     return PageResult.of(
-        projectMapper.findPage(companyId, parsed, query.offset(), query.size()),
-        projectMapper.countBy(companyId, parsed),
+        projectMapper.findPage(effectiveCompany, parsed, query.offset(), query.size()),
+        projectMapper.countBy(effectiveCompany, parsed),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
-  public ProjectView detail(long id) {
+  public ProjectView detail(long id, long operatorId) {
     Project project =
         projectMapper
             .findById(id)
             .orElseThrow(() -> new BizException(ErrorCode.PROJECT_NOT_FOUND));
+    ensureCompany(project.getCompanyId(), operatorId);
     return new ProjectView(
         project.getId(),
         project.getProjectNo(),
@@ -251,6 +296,8 @@ public class ProjectService {
         project.getName(),
         project.getCurrency(),
         project.getBudgetAmount(),
+        project.getContractAmount(),
+        project.getRevenueRecognized(),
         project.getDefaultLaborRate(),
         project.getStatus(),
         project.getStartDate(),
@@ -284,12 +331,30 @@ public class ProjectService {
                         budget.getOtherAmount(),
                         budget.getTotalAmount(),
                         budget.getStatus()))
+            .toList(),
+        milestoneMapper.findByProjectId(id).stream()
+            .map(
+                milestone ->
+                    new ProjectView.Milestone(
+                        milestone.getId(),
+                        milestone.getSeqNo(),
+                        milestone.getName(),
+                        milestone.getAmount(),
+                        milestone.getStatus(),
+                        milestone.getRecognizedAt(),
+                        milestone.getRecognizedBy()))
             .toList());
   }
 
   @Transactional(readOnly = true)
   public BigDecimal actualCost(long projectId) {
     return costMapper.sumByProject(projectId);
+  }
+
+  private void ensureCompany(long companyId, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   private Project lock(long id) {

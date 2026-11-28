@@ -94,7 +94,7 @@ public class SupplierPortalAuthService {
             .orElseThrow(() -> new BizException(ErrorCode.UNAUTHORIZED, "刷新令牌无效或已过期"));
     SupplierPortalUser user =
         userMapper
-            .findById(stored.getPortalUserId())
+            .findEnabledById(stored.getPortalUserId())
             .orElseThrow(() -> new BizException(ErrorCode.SUPPLIER_PORTAL_USER_NOT_FOUND));
     if (user.getStatus() != SupplierPortalUserStatus.ACTIVE) {
       throw new BizException(ErrorCode.SUPPLIER_PORTAL_FORBIDDEN, "门户账号已停用");

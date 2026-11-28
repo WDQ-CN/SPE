@@ -22,6 +22,7 @@ public interface PurchaseOrderMapper extends BaseMapper<PurchaseOrder> {
       """
       <where>
         <if test="companyId != null">AND company_id = #{companyId}</if>
+        <if test="plantId != null">AND plant_id = #{plantId}</if>
         <if test="supplierId != null">AND supplier_id = #{supplierId}</if>
         <if test="status != null">AND status = #{status}</if>
         <if test="keyword != null and keyword != ''">
@@ -35,6 +36,7 @@ public interface PurchaseOrderMapper extends BaseMapper<PurchaseOrder> {
           + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}</script>")
   List<PurchaseOrder> findPage(
       @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
       @Param("supplierId") Long supplierId,
       @Param("status") PurchaseOrderStatus status,
       @Param("keyword") String keyword,
@@ -44,6 +46,7 @@ public interface PurchaseOrderMapper extends BaseMapper<PurchaseOrder> {
   @Select("<script>SELECT COUNT(*) FROM purchase_order " + SEARCH_CONDITION + "</script>")
   long countBy(
       @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
       @Param("supplierId") Long supplierId,
       @Param("status") PurchaseOrderStatus status,
       @Param("keyword") String keyword);

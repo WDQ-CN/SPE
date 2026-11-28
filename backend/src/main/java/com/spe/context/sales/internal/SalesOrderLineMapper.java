@@ -24,6 +24,36 @@ public interface SalesOrderLineMapper extends BaseMapper<SalesOrderLine> {
   Optional<SalesOrderLine> findByIdAndOrder(
       @Param("id") long id, @Param("orderId") long orderId);
 
+  /** MRP 需求：已确认/部分发货订单的未发货剩余量，按物料聚合。 */
+  @Select(
+      """
+      SELECT l.item_id AS itemId, COALESCE(SUM(l.qty - l.shipped_qty), 0) AS remainingQty
+      FROM sales_order_line l
+      JOIN sales_order o ON o.id = l.order_id
+      WHERE o.company_id = #{companyId}
+        AND o.status IN ('CONFIRMED', 'PARTIAL_SHIPPED')
+        AND l.qty > l.shipped_qty
+      GROUP BY l.item_id
+      ORDER BY l.item_id
+      """)
+  List<SalesOpenDemandRow> sumOpenDemand(@Param("companyId") long companyId);
+
+  /** ATP 评估：已确认需求需排除正在评估的订单，避免把本单需求重复扣一次。 */
+  @Select(
+      """
+      SELECT l.item_id AS itemId, COALESCE(SUM(l.qty - l.shipped_qty), 0) AS remainingQty
+      FROM sales_order_line l
+      JOIN sales_order o ON o.id = l.order_id
+      WHERE o.company_id = #{companyId}
+        AND o.status IN ('CONFIRMED', 'PARTIAL_SHIPPED')
+        AND o.id != #{excludeOrderId}
+        AND l.qty > l.shipped_qty
+      GROUP BY l.item_id
+      ORDER BY l.item_id
+      """)
+  List<SalesOpenDemandRow> sumOpenDemandExcluding(
+      @Param("companyId") long companyId, @Param("excludeOrderId") long excludeOrderId);
+
   @Update(
       """
       UPDATE sales_order_line

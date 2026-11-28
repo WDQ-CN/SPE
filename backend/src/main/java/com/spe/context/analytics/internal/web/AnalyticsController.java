@@ -1,5 +1,6 @@
 package com.spe.context.analytics.internal.web;
 
+import com.spe.common.security.AuthenticatedOperator;
 import com.spe.common.web.Result;
 import com.spe.context.analytics.internal.AnalyticsService;
 import com.spe.context.analytics.internal.AnalyticsViews;
@@ -9,6 +10,7 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -78,5 +80,16 @@ public class AnalyticsController {
           @Size(min = 1, max = 10, message = "对比供应商须为 1~10 个")
           List<Long> supplierIds) {
     return Result.ok(analyticsService.compare(year, quarter, supplierIds));
+  }
+
+  @GetMapping("/supplier-scorecards")
+  public Result<AnalyticsViews.Scorecards> supplierScorecards(
+      @RequestParam long companyId,
+      @RequestParam @Min(value = 2000, message = "年份不合法") @Max(value = 2999, message = "年份不合法")
+          int year,
+      @RequestParam @Min(value = 1, message = "季度必须在 1~4 之间") @Max(value = 4, message = "季度必须在 1~4 之间")
+          int quarter,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(analyticsService.scorecards(companyId, year, quarter, operator.uid()));
   }
 }

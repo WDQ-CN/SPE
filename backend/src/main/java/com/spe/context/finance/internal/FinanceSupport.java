@@ -25,7 +25,11 @@ final class FinanceSupport {
   }
 
   static String docNo() {
+    return docNo("JE");
+  }
+
+  static String docNo(String prefix) {
     String random = UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase(Locale.ROOT);
-    return "JE-" + LocalDate.now().format(DOC_DATE) + "-" + random;
+    return prefix + "-" + LocalDate.now().format(DOC_DATE) + "-" + random;
   }
 }

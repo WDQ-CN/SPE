@@ -20,6 +20,7 @@ public final class ProjectRequests {
       Long customerId,
       @NotBlank(message = "项目名称不能为空") @Size(max = 200) String name,
       @Size(max = 3) String currency,
+      @DecimalMin(value = "0.0", message = "合同金额不能为负") BigDecimal contractAmount,
       @DecimalMin(value = "0.0", message = "人工费率不能为负") BigDecimal defaultLaborRate,
       LocalDate startDate,
       LocalDate endDate,
@@ -37,6 +38,12 @@ public final class ProjectRequests {
       @DecimalMin(value = "0.0") BigDecimal purchaseAmount,
       @DecimalMin(value = "0.0") BigDecimal expenseAmount,
       @DecimalMin(value = "0.0") BigDecimal otherAmount) {}
+
+  public record AddMilestone(
+      @NotBlank(message = "里程碑名称不能为空") @Size(max = 200) String name,
+      @NotNull(message = "确认金额不能为空")
+          @DecimalMin(value = "0.01", message = "确认金额必须大于 0")
+          BigDecimal amount) {}
 
   public record CreateTimesheet(
       @NotNull(message = "公司不能为空") Long companyId,

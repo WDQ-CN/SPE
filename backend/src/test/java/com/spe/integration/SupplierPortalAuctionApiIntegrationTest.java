@@ -153,6 +153,7 @@ class SupplierPortalAuctionApiIntegrationTest extends AbstractIntegrationTest {
                 get("/api/supplier-portal/auctions/" + auctionId + "/state")
                     .param("lotId", String.valueOf(lotId)),
                 setup.portalToken()));
+    assertThat(liveState.path("lotId").asLong()).isEqualTo(lotId);
     assertThat(liveState.path("lowestAmount").decimalValue()).isEqualByComparingTo("100.0000");
     assertThat(liveState.path("nextMinAmount").decimalValue()).isEqualByComparingTo("99.5000");
     assertThat(liveState.path("myRank").asInt()).isEqualTo(1);

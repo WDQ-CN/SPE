@@ -16,5 +16,7 @@ public record PaymentSummaryView(
     String invoiceDocNo,
     BigDecimal amount,
     String currency,
+    BigDecimal baseAmount,
+    BigDecimal fxGainLoss,
     PaymentRequestStatus status,
     LocalDateTime createdAt) {}

@@ -19,5 +19,11 @@ public class ReportDefinition {
   private String queryKey;
   private String description;
   private String status;
+  private String caliber;
+  private String dataScopeNote;
+  private String refreshNote;
+  private Long ownerId;
+  private LocalDateTime caliberUpdatedAt;
+  private Long caliberUpdatedBy;
   private LocalDateTime createdAt;
 }

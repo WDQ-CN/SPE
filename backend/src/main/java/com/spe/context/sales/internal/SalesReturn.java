@@ -21,10 +21,15 @@ public class SalesReturn {
   private Long shipmentId;
   private Long orderId;
   private String currency;
+  private BigDecimal exchangeRate;
   private SalesReturnStatus status;
   private BigDecimal netAmount;
   private BigDecimal taxAmount;
   private BigDecimal totalAmount;
+  private BigDecimal baseNetAmount;
+  private BigDecimal baseTaxAmount;
+  private BigDecimal baseTotalAmount;
+  private BigDecimal baseCostTotal;
   private String reason;
   private LocalDateTime creditedAt;
   private Integer version;

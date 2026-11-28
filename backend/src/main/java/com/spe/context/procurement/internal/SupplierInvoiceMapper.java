@@ -15,7 +15,8 @@ public interface SupplierInvoiceMapper extends BaseMapper<SupplierInvoice> {
 
   String COLUMNS =
       "id, doc_no, supplier_invoice_no, company_id, supplier_id, po_id, invoice_date, due_date,"
-          + " currency, net_amount, tax_amount, total_amount, paid_amount, status, created_by,"
+          + " currency, exchange_rate, net_amount, tax_amount, total_amount, base_net_amount,"
+          + " base_tax_amount, base_total_amount, paid_amount, status, created_by,"
           + " approved_by, approved_at, version, created_at, updated_at";
 
   String SEARCH_CONDITION =
@@ -104,14 +105,14 @@ public interface SupplierInvoiceMapper extends BaseMapper<SupplierInvoice> {
    * <p>并发下两笔付款不会把发票付超（行锁 + 条件更新），第二笔由服务层翻成 2225。
    */
   @Select(
-      "SELECT COALESCE(SUM(total_amount), 0) FROM supplier_invoice"
+      "SELECT COALESCE(SUM(base_total_amount), 0) FROM supplier_invoice"
           + " WHERE company_id = #{companyId} AND status IN ('APPROVED','PARTIALLY_PAID','PAID')"
           + " AND invoice_date <= #{asOf}")
   java.math.BigDecimal sumApprovedTotalAsOf(
       @Param("companyId") long companyId, @Param("asOf") java.time.LocalDate asOf);
 
   @Select(
-      "SELECT COALESCE(SUM(amount), 0) FROM payment_request"
+      "SELECT COALESCE(SUM(base_amount), 0) FROM payment_request"
           + " WHERE company_id = #{companyId} AND status = 'PAID'"
           + " AND paid_at < DATE_ADD(#{asOf}, INTERVAL 1 DAY)")
   java.math.BigDecimal sumPaidAsOf(
@@ -120,8 +121,8 @@ public interface SupplierInvoiceMapper extends BaseMapper<SupplierInvoice> {
   @Update(
       """
       UPDATE supplier_invoice
-      SET paid_amount = paid_amount + #{amount},
-          status = CASE WHEN paid_amount + #{amount} >= total_amount THEN 'PAID' ELSE 'PARTIALLY_PAID' END,
+      SET status = CASE WHEN paid_amount + #{amount} >= total_amount THEN 'PAID' ELSE 'PARTIALLY_PAID' END,
+          paid_amount = paid_amount + #{amount},
           version = version + 1
       WHERE id = #{id} AND status IN ('APPROVED','PARTIALLY_PAID')
         AND paid_amount + #{amount} <= total_amount

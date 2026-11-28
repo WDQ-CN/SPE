@@ -49,6 +49,8 @@ class AuthServiceTest {
 
   @Mock private SysUserMapper sysUserMapper;
   @Mock private AuditFacade auditFacade;
+  @Mock private TotpService totpService;
+  @Mock private MfaChallengeMapper mfaChallengeMapper;
 
   private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
   private final JwtService jwtService = new JwtService(new JwtProperties(SECRET, Duration.ofHours(2)));
@@ -65,7 +67,14 @@ class AuthServiceTest {
             LoginLimiterProperties.defaults(),
             new SimpleMeterRegistry());
     authService =
-        new AuthService(sysUserMapper, passwordEncoder, jwtService, auditFacade, loginAttemptLimiter);
+        new AuthService(
+            sysUserMapper,
+            passwordEncoder,
+            jwtService,
+            auditFacade,
+            loginAttemptLimiter,
+            totpService,
+            mfaChallengeMapper);
   }
 
   @Test

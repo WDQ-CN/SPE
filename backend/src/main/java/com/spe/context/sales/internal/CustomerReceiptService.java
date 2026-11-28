@@ -5,6 +5,9 @@ import com.spe.common.page.PageQuery;
 import com.spe.common.page.PageResult;
 import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
+import com.spe.context.masterdata.api.CompanyBrief;
+import com.spe.context.masterdata.api.CurrencyRateQueryFacade;
+import com.spe.context.masterdata.api.CurrencyRateType;
 import com.spe.context.masterdata.api.CustomerBrief;
 import com.spe.context.masterdata.api.CustomerCreditFacade;
 import com.spe.context.masterdata.api.MasterDataQueryFacade;
@@ -34,6 +37,7 @@ public class CustomerReceiptService {
   private final SalesInvoiceMapper invoiceMapper;
   private final CustomerCreditFacade customerCreditFacade;
   private final MasterDataQueryFacade masterDataQueryFacade;
+  private final CurrencyRateQueryFacade currencyRateQueryFacade;
   private final EventPublisher eventPublisher;
   private final AuditFacade auditFacade;
 
@@ -80,12 +84,46 @@ public class CustomerReceiptService {
       }
     }
     BigDecimal amount = SalesSupport.money(total);
+    CompanyBrief company =
+        masterDataQueryFacade
+            .findCompany(first.getCompanyId())
+            .orElseThrow(() -> new BizException(ErrorCode.COMPANY_NOT_FOUND));
+    LocalDate businessDate = LocalDate.now(ZoneOffset.UTC);
+    BigDecimal receiptRate =
+        company.baseCurrency().equals(first.getCurrency())
+            ? BigDecimal.ONE
+            : currencyRateQueryFacade
+                .findEffective(
+                    first.getCompanyId(), first.getCurrency(), CurrencyRateType.SPOT, businessDate)
+                .map(rate -> rate.rate())
+                .orElseThrow(
+                    () ->
+                        new BizException(
+                            ErrorCode.SALES_FX_RATE_MISSING,
+                            "缺少 " + first.getCurrency() + " 在 " + businessDate + " 的生效汇率"));
+    // AR 冲减按各发票的发票汇率折算；银行入账按收款日汇率，差额为汇兑损益（正=收益）。
+    BigDecimal carriedBase = BigDecimal.ZERO;
+    for (int i = 0; i < commands.size(); i++) {
+      BigDecimal invoiceRate =
+          invoices.get(i).getExchangeRate() == null
+              ? BigDecimal.ONE
+              : invoices.get(i).getExchangeRate();
+      carriedBase = carriedBase.add(commands.get(i).amount().multiply(invoiceRate));
+    }
+    carriedBase = SalesSupport.money(carriedBase);
+    BigDecimal bankBase = SalesSupport.money(amount.multiply(receiptRate));
+    BigDecimal fxGainLoss = bankBase.subtract(carriedBase);
+
     CustomerReceipt receipt = new CustomerReceipt();
     receipt.setReceiptNo(SalesSupport.docNo("RCP"));
     receipt.setCompanyId(first.getCompanyId());
     receipt.setCustomerId(customerId);
     receipt.setCurrency(first.getCurrency());
     receipt.setAmount(amount);
+    receipt.setExchangeRate(receiptRate);
+    receipt.setBaseAmount(carriedBase);
+    receipt.setBankBaseAmount(bankBase);
+    receipt.setFxGainLoss(fxGainLoss);
     receipt.setMethod(method == null || method.isBlank() ? "BANK" : method.trim().toUpperCase());
     receipt.setStatus(ReceiptStatus.POSTED);
     receipt.setVersion(0);
@@ -113,7 +151,10 @@ public class CustomerReceiptService {
             customerId,
             receipt.getCurrency(),
             amount,
-            LocalDate.now(ZoneOffset.UTC)));
+            carriedBase,
+            bankBase,
+            fxGainLoss,
+            businessDate));
     auditFacade.record(
         AuditAction.CUSTOMER_RECEIPT_POST,
         AuditTargetType.CUSTOMER_RECEIPT,
@@ -166,6 +207,10 @@ public class CustomerReceiptService {
         customer == null ? null : customer.name(),
         receipt.getCurrency(),
         receipt.getAmount(),
+        receipt.getExchangeRate(),
+        receipt.getBaseAmount(),
+        receipt.getBankBaseAmount(),
+        receipt.getFxGainLoss(),
         receipt.getMethod(),
         receipt.getStatus(),
         receipt.getReceivedAt(),

@@ -9,6 +9,8 @@ import com.spe.context.masterdata.api.MasterDataQueryFacade;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -31,10 +33,12 @@ public class BomService {
   private final BomLineMapper lineMapper;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional
   public BomView create(
       long operatorId, long companyId, long itemId, String version, List<BomLineCommand> commands) {
+    ensureCompany(companyId, operatorId);
     masterDataQueryFacade
         .findCompany(companyId)
         .filter(com.spe.context.masterdata.api.CompanyBrief::active)
@@ -86,15 +90,16 @@ public class BomService {
         AuditTargetType.BOM,
         header.getId(),
         Map.of("bomNo", header.getBomNo(), "itemId", itemId, "lineCount", commands.size()));
-    return detail(header.getId());
+    return detail(header.getId(), operatorId);
   }
 
   @Transactional
-  public BomView activate(long id) {
+  public BomView activate(long id, long operatorId) {
     BomHeader header =
         headerMapper
             .lockById(id)
             .orElseThrow(() -> new BizException(ErrorCode.BOM_NOT_FOUND));
+    ensureCompany(header.getCompanyId(), operatorId);
     if (header.getStatus() != BomStatus.DRAFT) {
       throw new BizException(ErrorCode.BOM_STATUS_INVALID);
     }
@@ -105,25 +110,31 @@ public class BomService {
         AuditTargetType.BOM,
         id,
         Map.of("bomNo", header.getBomNo(), "version", header.getVersion()));
-    return detail(id);
+    return detail(id, operatorId);
   }
 
   @Transactional(readOnly = true)
-  public PageResult<BomHeader> page(int page, int size, long companyId) {
+  public PageResult<BomHeader> page(int page, int size, long companyId, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
     PageQuery query = PageQuery.of(page, size);
     return PageResult.of(
-        headerMapper.findPage(companyId, query.offset(), query.size()),
-        headerMapper.countBy(companyId),
+        headerMapper.findPage(effectiveCompany, query.offset(), query.size()),
+        headerMapper.countBy(effectiveCompany),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
-  public BomView detail(long id) {
+  public BomView detail(long id, long operatorId) {
     BomHeader header =
         headerMapper
             .findById(id)
             .orElseThrow(() -> new BizException(ErrorCode.BOM_NOT_FOUND));
+    ensureCompany(header.getCompanyId(), operatorId);
     ItemBrief item = masterDataQueryFacade.findItem(header.getItemId()).orElse(null);
     List<BomLine> lines = lineMapper.findByBomId(id);
     Map<Long, ItemBrief> components =
@@ -156,6 +167,12 @@ public class BomService {
                       line.getUom());
                 })
             .toList());
+  }
+
+  private void ensureCompany(long companyId, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   /** BOM 行命令。 */

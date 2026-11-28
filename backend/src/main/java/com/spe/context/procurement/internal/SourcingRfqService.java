@@ -529,6 +529,12 @@ public class SourcingRfqService {
   @Transactional
   public PortalRfqView portalDetail(long supplierId, long rfqId) {
     SourcingRfq rfq = load(rfqId);
+    // 草稿尚未发送、取消已失效：邀请关系不是可见性依据（invite 在 DRAFT 阶段就会写邀请），
+    // 否则供应商按自增 id 枚举即可读到未发送的询价（以及底价）。
+    if (rfq.getStatus() == SourcingRfqStatus.DRAFT
+        || rfq.getStatus() == SourcingRfqStatus.CANCELED) {
+      throw new BizException(ErrorCode.RFQ_STATUS_INVALID);
+    }
     SourcingInvitation invitation =
         invitationMapper
             .findByRfqAndSupplier(rfqId, supplierId)
@@ -685,6 +691,10 @@ public class SourcingRfqService {
             .toList());
   }
 
+  /**
+   * 门户行视图：**不返回采购目标价**。目标价是内部成本基线，供应商看到会直接按底价报价；
+   * 内部 detail 走另一条构造路径（保留 targetPrice）。空值而不是删字段，保持响应形状稳定。
+   */
   private List<SourcingRfqLineView> lineViews(long rfqId) {
     List<SourcingRfqLine> lines = lineMapper.findByRfqId(rfqId);
     Map<Long, ItemBrief> items =
@@ -705,7 +715,7 @@ public class SourcingRfqService {
                   line.getQty(),
                   line.getUom(),
                   line.getNeedDate(),
-                  line.getTargetPrice(),
+                  null,
                   line.getSpec());
             })
         .toList();

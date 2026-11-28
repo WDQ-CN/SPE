@@ -145,6 +145,11 @@ public class PriceListService {
     if (priceList.getStatus() != MasterDataStatus.ACTIVE) {
       throw new BizException(ErrorCode.MASTER_DATA_STATUS_INVALID);
     }
+    if (priceList.getListType() == PriceListType.SALES
+        && Boolean.TRUE.equals(taxIncluded)) {
+      // 销售订单行单价为未税口径；销售价目表若允许含税价会被直接回填并按税率再加税。
+      throw new BizException(ErrorCode.PRICE_LINE_INVALID, "销售价目表价格必须按未税录入");
+    }
     Item item =
         itemMapper.findById(itemId).orElseThrow(() -> new BizException(ErrorCode.ITEM_NOT_FOUND));
     if (item.getStatus() != MasterDataStatus.ACTIVE) {

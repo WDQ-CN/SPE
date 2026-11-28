@@ -43,6 +43,27 @@ public interface InspectionOrderMapper extends BaseMapper<InspectionOrder> {
   @Select("SELECT " + COLUMNS + " FROM inspection_order WHERE id = #{id} FOR UPDATE")
   Optional<InspectionOrder> lockById(@Param("id") long id);
 
+  @Select(
+      "SELECT COUNT(*) FROM inspection_order WHERE source_type = #{sourceType}"
+          + " AND source_id = #{sourceId} AND source_line_id = #{sourceLineId}")
+  int countBySourceLine(
+      @Param("sourceType") String sourceType,
+      @Param("sourceId") long sourceId,
+      @Param("sourceLineId") long sourceLineId);
+
+  @Select(
+      "SELECT " + COLUMNS + " FROM inspection_order"
+          + " WHERE source_type = #{sourceType} AND source_id = #{sourceId}")
+  List<InspectionOrder> findBySource(
+      @Param("sourceType") String sourceType, @Param("sourceId") long sourceId);
+
+  @Update(
+      """
+      UPDATE inspection_order SET status = 'CANCELED', completed_at = #{now}
+      WHERE id = #{id} AND status IN ('PENDING','IN_PROGRESS')
+      """)
+  int cancelPending(@Param("id") long id, @Param("now") LocalDateTime now);
+
   @Update(
       """
       UPDATE inspection_order SET status = 'DEVIATED'

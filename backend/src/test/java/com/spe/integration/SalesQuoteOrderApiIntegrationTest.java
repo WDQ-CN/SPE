@@ -96,8 +96,7 @@ class SalesQuoteOrderApiIntegrationTest extends AbstractIntegrationTest {
                 admin));
     assertThat(directOrder.path("totalAmount").decimalValue()).isEqualByComparingTo("508.5000");
     long orderId = directOrder.path("id").asLong();
-    JsonNode confirmed =
-        performOk(authed(post("/api/sales/orders/" + orderId + "/confirm"), admin));
+    JsonNode confirmed = confirmOrder(admin, orderId);
     assertThat(confirmed.path("status").asText()).isEqualTo("CONFIRMED");
     JsonNode canceled =
         performOk(authed(post("/api/sales/orders/" + orderId + "/cancel"), admin));
@@ -146,7 +145,7 @@ class SalesQuoteOrderApiIntegrationTest extends AbstractIntegrationTest {
                 admin));
     long orderId = order.path("id").asLong();
     long orderLineId = order.path("lines").get(0).path("id").asLong();
-    performOk(authed(post("/api/sales/orders/" + orderId + "/confirm"), admin));
+    confirmOrder(admin, orderId);
 
     // 超发 11 → 2508
     mockMvc
@@ -248,7 +247,7 @@ class SalesQuoteOrderApiIntegrationTest extends AbstractIntegrationTest {
                 admin));
     long orderId = order.path("id").asLong();
     long orderLineId = order.path("lines").get(0).path("id").asLong();
-    performOk(authed(post("/api/sales/orders/" + orderId + "/confirm"), admin));
+    confirmOrder(admin, orderId);
     performOk(
         authed(
             json(
@@ -377,7 +376,7 @@ class SalesQuoteOrderApiIntegrationTest extends AbstractIntegrationTest {
                 admin));
     long orderId = order.path("id").asLong();
     long orderLineId = order.path("lines").get(0).path("id").asLong();
-    performOk(authed(post("/api/sales/orders/" + orderId + "/confirm"), admin));
+    confirmOrder(admin, orderId);
     JsonNode shipment =
         performOk(
             authed(
@@ -554,6 +553,15 @@ class SalesQuoteOrderApiIntegrationTest extends AbstractIntegrationTest {
                 Map.of("code", code, "name", "SO 公司 " + code, "baseCurrency", "CNY", "country", "CN")),
             token));
     return idOf("company", "code", code);
+  }
+
+  private JsonNode confirmOrder(String token, long orderId) throws Exception {
+    return performOk(
+        authed(
+            json(
+                post("/api/sales/orders/" + orderId + "/confirm"),
+                Map.of("overrideAtp", true, "overrideReason", "集成测试放行")),
+            token));
   }
 
   private long createCustomer(String token, String code, int creditLimit) throws Exception {

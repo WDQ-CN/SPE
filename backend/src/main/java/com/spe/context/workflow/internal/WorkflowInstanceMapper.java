@@ -2,8 +2,11 @@ package com.spe.context.workflow.internal;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import org.apache.ibatis.annotations.MapKey;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -44,6 +47,14 @@ public interface WorkflowInstanceMapper extends BaseMapper<WorkflowInstance> {
 
   @Select("SELECT " + COLUMNS + " FROM workflow_instance WHERE id = #{id}")
   Optional<WorkflowInstance> findById(@Param("id") long id);
+
+  /** 批量取实例公司（SLA 升级通知按公司收敛），只选两列，不加载整行。 */
+  @Select(
+      "<script>SELECT id, company_id FROM workflow_instance WHERE id IN"
+          + " <foreach item=\"id\" collection=\"ids\" open=\"(\" separator=\",\" close=\")\">#{id}</foreach>"
+          + "</script>")
+  @MapKey("id")
+  Map<Long, WorkflowInstance> findCompaniesByIds(@Param("ids") Collection<Long> ids);
 
   @Select(
       "SELECT COUNT(*) FROM workflow_instance WHERE doc_type = #{docType}"

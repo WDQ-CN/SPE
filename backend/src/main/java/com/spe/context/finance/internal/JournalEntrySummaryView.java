@@ -17,4 +17,5 @@ public record JournalEntrySummaryView(
     String description,
     BigDecimal totalAmount,
     String status,
+    Long reversedById,
     LocalDateTime postedAt) {}

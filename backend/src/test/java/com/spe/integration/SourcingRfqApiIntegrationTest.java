@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +27,8 @@ import tools.jackson.databind.JsonNode;
 /** E2 寻源：RFQ/门户报价/密封/比价/定标/转 PO（docs/erp/55）。 */
 @Transactional
 class SourcingRfqApiIntegrationTest extends AbstractIntegrationTest {
+
+  @Autowired private SqlSessionTemplate sqlSessionTemplate;
 
   private record Setup(
       long companyId,
@@ -51,7 +55,19 @@ class SourcingRfqApiIntegrationTest extends AbstractIntegrationTest {
                 post("/api/sourcing/rfqs/" + rfqId + "/invite"),
                 Map.of("supplierIds", List.of(setup.supplier1(), setup.supplier2()))),
             setup.admin()));
+    // 草稿尚未发送：邀请关系不是可见性依据（RFQ id 自增可枚举，供应商不能提前看到）
+    mockMvc
+        .perform(authed(get("/api/supplier-portal/rfqs/" + rfqId), setup.portal1()))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value(2234));
     performOk(authed(post("/api/sourcing/rfqs/" + rfqId + "/send"), setup.admin()));
+
+    // 目标价是内部成本基线，门户详情必须为空（前端也不再展示/预填）
+    JsonNode portalDetail =
+        performOk(authed(get("/api/supplier-portal/rfqs/" + rfqId), setup.portal1()));
+    assertThat(portalDetail.path("lines").get(0).path("targetPrice").isNull())
+        .as("门户不得返回采购目标价")
+        .isTrue();
 
     // 密封报价截止前内部不可见
     mockMvc
@@ -179,6 +195,21 @@ class SourcingRfqApiIntegrationTest extends AbstractIntegrationTest {
                 setup.portal1()))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value(2241));
+
+    // 供应商档案停用：已签发的访问令牌下一次请求即失效，也不能重新登录
+    jdbcTemplate.update("UPDATE supplier SET status = 'DISABLED' WHERE id = ?", setup.supplier1());
+    // 测试事务与 MockMvc 共用 SqlSession；直更 supplier 后清一级缓存，模拟真实请求的新事务读
+    sqlSessionTemplate.clearCache();
+    mockMvc
+        .perform(authed(get("/api/supplier-portal/rfqs"), setup.portal1()))
+        .andExpect(status().isUnauthorized());
+    mockMvc
+        .perform(
+            json(
+                post("/api/supplier-portal/auth/login"),
+                Map.of("loginName", "sr-portal-1", "password", DEFAULT_PASSWORD)))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value(1002));
   }
 
   private JsonNode createRfq(Setup setup, boolean sealed, String awardPolicy) throws Exception {

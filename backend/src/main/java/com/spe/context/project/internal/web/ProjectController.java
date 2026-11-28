@@ -4,6 +4,7 @@ import com.spe.common.page.PageResult;
 import com.spe.common.security.AuthenticatedOperator;
 import com.spe.common.web.Result;
 import com.spe.context.project.internal.Project;
+import com.spe.context.project.internal.ProjectRevenueService;
 import com.spe.context.project.internal.ProjectService;
 import com.spe.context.project.internal.ProjectView;
 import com.spe.context.project.internal.web.dto.ProjectRequests;
@@ -32,14 +33,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class ProjectController {
 
   private final ProjectService projectService;
+  private final ProjectRevenueService revenueService;
 
   @GetMapping
   public Result<PageResult<Project>> list(
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
       @RequestParam(required = false) Long companyId,
-      @RequestParam(required = false) @Size(max = 16) String status) {
-    return Result.ok(projectService.page(page, size, companyId, status));
+      @RequestParam(required = false) @Size(max = 16) String status,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(projectService.page(page, size, companyId, status, operator.uid()));
   }
 
   @PostMapping
@@ -53,6 +56,7 @@ public class ProjectController {
             request.customerId(),
             request.name(),
             request.currency(),
+            request.contractAmount(),
             request.defaultLaborRate(),
             request.startDate(),
             request.endDate(),
@@ -60,8 +64,9 @@ public class ProjectController {
   }
 
   @GetMapping("/{id}")
-  public Result<ProjectView> detail(@PathVariable long id) {
-    return Result.ok(projectService.detail(id));
+  public Result<ProjectView> detail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(projectService.detail(id, operator.uid()));
   }
 
   @PostMapping("/{id}/approve")
@@ -71,21 +76,30 @@ public class ProjectController {
   }
 
   @PostMapping("/{id}/activate")
-  public Result<ProjectView> activate(@PathVariable long id) {
-    return Result.ok(projectService.activate(id));
+  public Result<ProjectView> activate(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(projectService.activate(id, operator.uid()));
   }
 
   @PostMapping("/{id}/close")
-  public Result<ProjectView> close(@PathVariable long id) {
-    return Result.ok(projectService.close(id));
+  public Result<ProjectView> close(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(projectService.close(id, operator.uid()));
   }
 
   @PostMapping("/{id}/wbs")
   public Result<ProjectView> addWbs(
-      @PathVariable long id, @Valid @RequestBody ProjectRequests.AddWbs request) {
+      @PathVariable long id,
+      @Valid @RequestBody ProjectRequests.AddWbs request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
     return Result.ok(
         projectService.addWbs(
-            id, request.parentId(), request.code(), request.name(), request.budget()));
+            id,
+            request.parentId(),
+            request.code(),
+            request.name(),
+            request.budget(),
+            operator.uid()));
   }
 
   @PostMapping("/{id}/budgets")
@@ -108,5 +122,28 @@ public class ProjectController {
   public Result<ProjectView> approveBudget(
       @PathVariable long budgetId, @AuthenticationPrincipal AuthenticatedOperator operator) {
     return Result.ok(projectService.approveBudget(budgetId, operator.uid()));
+  }
+
+  @PostMapping("/{id}/milestones")
+  public Result<ProjectView> addMilestone(
+      @PathVariable long id,
+      @Valid @RequestBody ProjectRequests.AddMilestone request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(
+        revenueService.addMilestone(operator.uid(), id, request.name(), request.amount()));
+  }
+
+  @PostMapping("/{id}/milestones/{milestoneId}/recognize")
+  public Result<ProjectView> recognizeMilestone(
+      @PathVariable long id,
+      @PathVariable long milestoneId,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(revenueService.recognize(operator.uid(), id, milestoneId));
+  }
+
+  @PostMapping("/{id}/recognize-percentage")
+  public Result<ProjectView> recognizeByPercentage(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(revenueService.recognizeByPercentage(operator.uid(), id));
   }
 }

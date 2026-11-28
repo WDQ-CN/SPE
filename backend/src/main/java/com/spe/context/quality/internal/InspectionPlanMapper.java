@@ -34,6 +34,18 @@ public interface InspectionPlanMapper extends BaseMapper<InspectionPlan> {
   @Select("SELECT COUNT(*) FROM inspection_plan WHERE company_id = #{companyId}")
   long countBy(@Param("companyId") long companyId);
 
+  /** 收货 IQC：优先匹配供应商专属计划，其次通用计划；同一优先级取最新版本。 */
+  @Select(
+      "SELECT " + COLUMNS + " FROM inspection_plan"
+          + " WHERE company_id = #{companyId} AND item_id = #{itemId}"
+          + " AND inspection_type = 'IQC' AND status = 'ACTIVE'"
+          + " AND (supplier_id IS NULL OR supplier_id = #{supplierId})"
+          + " ORDER BY (supplier_id IS NOT NULL) DESC, id DESC LIMIT 1")
+  Optional<InspectionPlan> findActiveIqc(
+      @Param("companyId") long companyId,
+      @Param("itemId") long itemId,
+      @Param("supplierId") long supplierId);
+
   @Update(
       """
       UPDATE inspection_plan SET status = 'ACTIVE', activated_at = #{now}

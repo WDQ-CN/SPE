@@ -20,6 +20,10 @@ public class CustomerReceipt {
   private Long customerId;
   private String currency;
   private BigDecimal amount;
+  private BigDecimal exchangeRate;
+  private BigDecimal baseAmount;
+  private BigDecimal bankBaseAmount;
+  private BigDecimal fxGainLoss;
   private String method;
   private ReceiptStatus status;
   private LocalDateTime receivedAt;

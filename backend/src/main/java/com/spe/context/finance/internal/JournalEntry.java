@@ -25,6 +25,7 @@ public class JournalEntry {
   private String description;
   private BigDecimal totalAmount;
   private String status;
+  private Long reversedById;
   private Long createdBy;
   private LocalDateTime postedAt;
   private Integer version;

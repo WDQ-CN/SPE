@@ -11,6 +11,8 @@ import com.spe.context.masterdata.api.WarehouseBrief;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
@@ -44,6 +46,7 @@ public class InventoryTransferService {
   private final InventoryValuationService valuationService;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional
   public InventoryTransferView create(
@@ -84,6 +87,8 @@ public class InventoryTransferService {
     if (fromPlant.companyId() != companyId) {
       throw new BizException(ErrorCode.BAD_REQUEST, "调拨仓库不属于指定公司");
     }
+    ensureWarehouse(companyId, fromWarehouseId);
+    ensureWarehouse(companyId, toWarehouseId);
 
     InventoryTransfer transfer = new InventoryTransfer();
     transfer.setTransferNo(InventorySupport.documentNo("TRF"));
@@ -119,6 +124,7 @@ public class InventoryTransferService {
   @Transactional
   public InventoryTransferView ship(long id) {
     InventoryTransfer transfer = lock(id);
+    ensureOperable(transfer);
     if (transfer.getStatus() != InventoryTransferStatus.DRAFT) {
       throw new BizException(ErrorCode.INVENTORY_TRANSFER_STATUS_INVALID);
     }
@@ -172,6 +178,7 @@ public class InventoryTransferService {
   @Transactional
   public InventoryTransferView receive(long id) {
     InventoryTransfer transfer = lock(id);
+    ensureOperable(transfer);
     if (transfer.getStatus() != InventoryTransferStatus.IN_TRANSIT) {
       throw new BizException(ErrorCode.INVENTORY_TRANSFER_STATUS_INVALID);
     }
@@ -224,6 +231,7 @@ public class InventoryTransferService {
   @Transactional
   public InventoryTransferView cancel(long id) {
     InventoryTransfer transfer = lock(id);
+    ensureOperable(transfer);
     if (transfer.getStatus() == InventoryTransferStatus.CANCELED
         || transfer.getStatus() == InventoryTransferStatus.RECEIVED) {
       throw new BizException(ErrorCode.INVENTORY_TRANSFER_STATUS_INVALID);
@@ -273,11 +281,18 @@ public class InventoryTransferService {
 
   @Transactional(readOnly = true)
   public PageResult<InventoryTransfer> page(int page, int size, Long companyId, String status) {
+    DataScope scope = dataScopeFacade.scopeOf(InventorySupport.currentOperatorId());
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectivePlant = scope.enforcePlant();
     PageQuery query = PageQuery.of(page, size);
     InventoryTransferStatus parsed = parseStatus(status);
     return PageResult.of(
-        transferMapper.findPage(companyId, parsed, query.offset(), query.size()),
-        transferMapper.countBy(companyId, parsed),
+        transferMapper.findPage(
+            effectiveCompany, effectivePlant, parsed, query.offset(), query.size()),
+        transferMapper.countBy(effectiveCompany, effectivePlant, parsed),
         query.page(),
         query.size());
   }
@@ -288,6 +303,7 @@ public class InventoryTransferService {
         transferMapper
             .findById(id)
             .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "调拨单不存在"));
+    ensureVisible(transfer);
     List<InventoryTransferLineView> lines =
         lineMapper.findByTransferId(id).stream()
             .map(
@@ -456,6 +472,55 @@ public class InventoryTransferService {
         .findCompany(companyId)
         .map(com.spe.context.masterdata.api.CompanyBrief::baseCurrency)
         .orElse("CNY");
+  }
+
+  private void ensureVisible(InventoryTransfer transfer) {
+    DataScope scope = dataScopeFacade.scopeOf(InventorySupport.currentOperatorId());
+    if (scope.isAll()) {
+      return;
+    }
+    if (!scope.allowsCompany(transfer.getCompanyId())) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    if (!warehouseAllowed(scope, transfer.getCompanyId(), transfer.getFromWarehouseId())
+        && !warehouseAllowed(scope, transfer.getCompanyId(), transfer.getToWarehouseId())) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+  }
+
+  /** 调拨操作同时涉及源/目标仓库，两者都必须在范围内。 */
+  private void ensureOperable(InventoryTransfer transfer) {
+    ensureWarehouse(transfer.getCompanyId(), transfer.getFromWarehouseId());
+    ensureWarehouse(transfer.getCompanyId(), transfer.getToWarehouseId());
+  }
+
+  private void ensureWarehouse(long companyId, long warehouseId) {
+    DataScope scope = dataScopeFacade.scopeOf(InventorySupport.currentOperatorId());
+    if (scope.isAll()) {
+      return;
+    }
+    WarehouseBrief warehouse =
+        masterDataQueryFacade
+            .findWarehouse(warehouseId)
+            .orElseThrow(() -> new BizException(ErrorCode.WAREHOUSE_NOT_FOUND));
+    PlantBrief plant =
+        masterDataQueryFacade
+            .findPlant(warehouse.plantId())
+            .orElseThrow(() -> new BizException(ErrorCode.PLANT_NOT_FOUND));
+    if (!scope.allowsWarehouse(companyId, plant.id(), warehouseId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+  }
+
+  private boolean warehouseAllowed(DataScope scope, long companyId, long warehouseId) {
+    WarehouseBrief warehouse =
+        masterDataQueryFacade.findWarehouse(warehouseId).orElse(null);
+    if (warehouse == null) {
+      return false;
+    }
+    PlantBrief plant =
+        masterDataQueryFacade.findPlant(warehouse.plantId()).orElse(null);
+    return plant != null && scope.allowsWarehouse(companyId, plant.id(), warehouseId);
   }
 
   private InventoryTransfer lock(long id) {

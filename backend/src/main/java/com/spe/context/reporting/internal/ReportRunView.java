@@ -14,4 +14,7 @@ public record ReportRunView(
     String status,
     int rowCount,
     Long durationMs,
+    int attempts,
+    LocalDateTime startedAt,
+    LocalDateTime expiresAt,
     LocalDateTime createdAt) {}

@@ -1,0 +1,12 @@
+-- E5 质量：NCR 处置审批（docs/erp/37 QMS-004）。
+-- 只增不改：应用后本文件冻结（06 §1.3）。
+-- OPEN -> PENDING_APPROVAL -> DISPOSITIONED；驳回回到 OPEN，保留驳回原因。
+
+ALTER TABLE ncr
+  ADD COLUMN proposed_by BIGINT NULL COMMENT '处置提交人',
+  ADD COLUMN proposed_at DATETIME(3) NULL COMMENT '处置提交时间',
+  ADD COLUMN approved_by BIGINT NULL COMMENT '处置审批人',
+  ADD COLUMN approved_at DATETIME(3) NULL COMMENT '处置审批时间',
+  ADD COLUMN reject_reason VARCHAR(255) NULL COMMENT '最近一次驳回原因',
+  MODIFY COLUMN status VARCHAR(16) NOT NULL DEFAULT 'OPEN'
+    COMMENT 'OPEN/PENDING_APPROVAL/DISPOSITIONED/CLOSED';

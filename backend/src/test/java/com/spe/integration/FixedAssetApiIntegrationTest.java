@@ -84,6 +84,26 @@ class FixedAssetApiIntegrationTest extends AbstractIntegrationTest {
     assertThat(disposed.path("status").asText()).isEqualTo("DISPOSED");
     assertThat(disposed.path("disposalGainLoss").decimalValue())
         .isEqualByComparingTo("-200.0000");
+    assertThat(journalCount("ASSET_DISPOSAL")).isEqualTo(1);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT total_amount FROM finance_journal_entry"
+                    + " WHERE source_type = 'ASSET_DISPOSAL'",
+                BigDecimal.class))
+        .isEqualByComparingTo("1200.0000");
+    Map<String, BigDecimal> disposalSums =
+        jdbcTemplate.query(
+            "SELECT SUM(l.debit) AS debit_total, SUM(l.credit) AS credit_total"
+                + " FROM finance_journal_line l JOIN finance_journal_entry e ON e.id = l.entry_id"
+                + " WHERE e.source_type = 'ASSET_DISPOSAL'",
+            rs -> {
+              rs.next();
+              return Map.of(
+                  "debit", rs.getBigDecimal("debit_total"),
+                  "credit", rs.getBigDecimal("credit_total"));
+            });
+    assertThat(disposalSums.get("debit")).isEqualByComparingTo("1200.0000");
+    assertThat(disposalSums.get("credit")).isEqualByComparingTo("1200.0000");
     mockMvc
         .perform(
             authed(
@@ -97,6 +117,40 @@ class FixedAssetApiIntegrationTest extends AbstractIntegrationTest {
             authed(
                 get("/api/assets").param("companyId", String.valueOf(companyId)), admin));
     assertThat(page.path("total").asLong()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("处置映射缺失时返回 2402 且不生成处置凭证")
+  void disposalMappingMissingRollsBack() throws Exception {
+    String admin = login(ADMIN_USERNAME, ADMIN_PASSWORD);
+    long companyId = createCompany(admin, "FA3-CO");
+    configureFinance(companyId, false);
+    JsonNode asset =
+        performOk(
+            authed(
+                json(
+                    post("/api/assets"),
+                    Map.of(
+                        "companyId", companyId,
+                        "category", "电子设备",
+                        "name", "待处置设备",
+                        "cost", 100,
+                        "salvageValue", 0,
+                        "usefulLifeMonths", 10,
+                        "depreciationMethod", "STRAIGHT_LINE")),
+                admin));
+    long assetId = asset.path("id").asLong();
+    performOk(authed(post("/api/assets/" + assetId + "/capitalize"), admin));
+
+    mockMvc
+        .perform(
+            authed(
+                json(post("/api/assets/" + assetId + "/dispose"), Map.of("proceeds", 50)),
+                admin))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value(2402));
+    // 测试方法本身在事务里，状态更新的真实回滚无法在本事务内观察；此处断言过账未被落库。
+    assertThat(journalCount("ASSET_DISPOSAL")).isZero();
   }
 
   @Test
@@ -142,12 +196,20 @@ class FixedAssetApiIntegrationTest extends AbstractIntegrationTest {
   }
 
   private void configureFinance(long companyId) {
+    configureFinance(companyId, true);
+  }
+
+  private void configureFinance(long companyId, boolean withDisposal) {
     long fixedAsset = insertAccount(companyId, "1601", "固定资产", "ASSET");
     long accumulated = insertAccount(companyId, "1602", "累计折旧", "ASSET");
     long bank = insertAccount(companyId, "1002", "银行存款", "ASSET");
     long expense = insertAccount(companyId, "6601", "折旧费用", "EXPENSE");
     insertMapping(companyId, "ASSET_CAPITALIZATION", fixedAsset, bank);
     insertMapping(companyId, "ASSET_DEPRECIATION", expense, accumulated);
+    if (withDisposal) {
+      long disposalPl = insertAccount(companyId, "6711", "资产处置损益", "EXPENSE");
+      insertMapping(companyId, "ASSET_DISPOSAL", bank, disposalPl);
+    }
   }
 
   private long insertAccount(long companyId, String code, String name, String type) {

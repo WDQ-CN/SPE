@@ -21,6 +21,7 @@ public interface InventoryMovementMapper extends BaseMapper<InventoryMovement> {
       """
       <where>
         <if test="companyId != null">AND company_id = #{companyId}</if>
+        <if test="plantId != null">AND plant_id = #{plantId}</if>
         <if test="warehouseId != null">AND warehouse_id = #{warehouseId}</if>
         <if test="itemId != null">AND item_id = #{itemId}</if>
         <if test="lotId != null">AND lot_id = #{lotId}</if>
@@ -35,6 +36,7 @@ public interface InventoryMovementMapper extends BaseMapper<InventoryMovement> {
           + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}</script>")
   List<InventoryMovement> findPage(
       @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
       @Param("warehouseId") Long warehouseId,
       @Param("itemId") Long itemId,
       @Param("lotId") Long lotId,
@@ -44,9 +46,17 @@ public interface InventoryMovementMapper extends BaseMapper<InventoryMovement> {
       @Param("offset") long offset,
       @Param("size") int size);
 
+  @Select("SELECT " + COLUMNS + " FROM inventory_movement WHERE lot_id = #{lotId} ORDER BY id")
+  List<InventoryMovement> findByLotId(@Param("lotId") long lotId);
+
+  @Select(
+      "SELECT " + COLUMNS + " FROM inventory_movement WHERE id = #{id}")
+  Optional<InventoryMovement> findById(@Param("id") long id);
+
   @Select("<script>SELECT COUNT(*) FROM inventory_movement " + SEARCH_CONDITION + "</script>")
   long countBy(
       @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
       @Param("warehouseId") Long warehouseId,
       @Param("itemId") Long itemId,
       @Param("lotId") Long lotId,

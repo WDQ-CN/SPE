@@ -107,6 +107,7 @@ public class ResultReportService {
   public TaskResults results(long taskId) {
     EvalTask task =
         taskMapper.findById(taskId).orElseThrow(() -> new BizException(ErrorCode.TASK_NOT_FOUND));
+    requireReportableTask(task);
     List<TaskSupplier> effective =
         taskSupplierMapper.findByTaskId(taskId).stream()
             .filter(taskSupplier -> taskSupplier.getStatus() == TaskSupplierStatus.EFFECTIVE)
@@ -173,6 +174,7 @@ public class ResultReportService {
         taskMapper
             .findById(taskSupplier.getTaskId())
             .orElseThrow(() -> new BizException(ErrorCode.TASK_NOT_FOUND));
+    requireReportableTask(task);
     TemplateSnapshot snapshot = templateSnapshotFacade.requirePublished(task.getTemplateVersionId());
 
     List<Sheet> sheets = sheetMapper.findByTaskSupplierId(taskSupplierId);
@@ -233,6 +235,13 @@ public class ResultReportService {
       throw new BizException(ErrorCode.FORBIDDEN);
     }
     return taskSupplier;
+  }
+
+  /** 草稿与已取消任务不对外提供结果/报告：报告页只服务进行中与已完成任务。 */
+  private static void requireReportableTask(EvalTask task) {
+    if (task.getStatus() == EvalTaskStatus.DRAFT || task.getStatus() == EvalTaskStatus.CANCELED) {
+      throw new BizException(ErrorCode.TASK_NOT_FOUND);
+    }
   }
 
   private Map<Long, TaskSupplierDimensionResult> savedSnapshots(long taskSupplierId, boolean effective) {

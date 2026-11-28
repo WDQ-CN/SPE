@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class SupplierPortalUserService {
 
   private final SupplierPortalUserMapper userMapper;
+  private final SupplierPortalRefreshTokenMapper refreshTokenMapper;
   private final PasswordEncoder passwordEncoder;
   private final AuditFacade auditFacade;
 
@@ -54,9 +55,38 @@ public class SupplierPortalUserService {
         user.getId(), supplierId, null, null, normalizedLogin, user.getStatus());
   }
 
+  @Transactional
+  public void changePassword(long portalUserId, String currentPassword, String newPassword) {
+    SupplierPortalUser user =
+        userMapper
+            .findById(portalUserId)
+            .orElseThrow(() -> new BizException(ErrorCode.SUPPLIER_PORTAL_USER_NOT_FOUND));
+    if (user.getStatus() != SupplierPortalUserStatus.ACTIVE) {
+      throw new BizException(ErrorCode.SUPPLIER_PORTAL_USER_STATUS_INVALID);
+    }
+    if (!passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+      throw new BizException(ErrorCode.SUPPLIER_PORTAL_PASSWORD_INVALID, "当前口令不正确");
+    }
+    PasswordPolicy.validateOrThrow(newPassword);
+    if (passwordEncoder.matches(newPassword, user.getPasswordHash())) {
+      throw new BizException(ErrorCode.SUPPLIER_PORTAL_PASSWORD_INVALID, "新口令不能与当前口令相同");
+    }
+    if (userMapper.updatePasswordHash(portalUserId, passwordEncoder.encode(newPassword)) == 0) {
+      throw new BizException(ErrorCode.SUPPLIER_PORTAL_USER_STATUS_INVALID);
+    }
+    // 改密后所有旧刷新令牌失效；当前访问令牌按 TTL 自然过期
+    refreshTokenMapper.revokeAllForUser(portalUserId);
+    auditFacade.record(
+        AuditAction.SUPPLIER_PORTAL_PASSWORD_CHANGE,
+        AuditTargetType.SUPPLIER_PORTAL_USER,
+        portalUserId,
+        Map.of("supplierId", user.getSupplierId()));
+  }
+
   @Transactional(readOnly = true)
   public SupplierPortalUser validateForRequest(long portalUserId) {
-    SupplierPortalUser user = userMapper.findById(portalUserId).orElse(null);
+    // 账号与供应商档案都启用才放行：停用供应商后，已签发的访问令牌在下一次请求即失效。
+    SupplierPortalUser user = userMapper.findEnabledById(portalUserId).orElse(null);
     if (user == null || user.getStatus() != SupplierPortalUserStatus.ACTIVE) {
       return null;
     }

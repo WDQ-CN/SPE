@@ -1,14 +1,17 @@
 package com.spe.context.system.internal.web;
 
 import com.spe.common.web.Result;
+import com.spe.common.security.SupplierPortalPrincipal;
 import com.spe.context.system.internal.portal.SupplierPortalAuthService;
 import com.spe.context.system.internal.portal.SupplierPortalUserService;
 import com.spe.context.system.internal.portal.SupplierPortalUserView;
+import com.spe.context.system.internal.web.dto.ChangePortalPasswordRequest;
 import com.spe.context.system.internal.web.dto.SupplierPortalLoginRequest;
 import com.spe.context.system.internal.web.dto.SupplierPortalRefreshRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -46,6 +49,16 @@ public class SupplierPortalAuthController {
   @PreAuthorize("hasAuthority('PORTAL_SUPPLIER')")
   public Result<Void> logout(@Valid @RequestBody SupplierPortalRefreshRequest request) {
     authService.logout(request.refreshToken());
+    return Result.ok();
+  }
+
+  @PostMapping("/change-password")
+  @PreAuthorize("hasAuthority('PORTAL_SUPPLIER')")
+  public Result<Void> changePassword(
+      @Valid @RequestBody ChangePortalPasswordRequest request,
+      @AuthenticationPrincipal SupplierPortalPrincipal principal) {
+    userService.changePassword(
+        principal.portalUserId(), request.currentPassword(), request.newPassword());
     return Result.ok();
   }
 

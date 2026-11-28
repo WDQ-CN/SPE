@@ -9,15 +9,20 @@ import com.spe.context.masterdata.api.ItemBrief;
 import com.spe.context.masterdata.api.MasterDataQueryFacade;
 import com.spe.context.masterdata.api.PlantBrief;
 import com.spe.context.procurement.api.ApprovalDocType;
+import com.spe.context.procurement.api.ProcurementBudgetGuard;
 import com.spe.context.procurement.api.PurchaseOrderStatus;
+import com.spe.context.procurement.api.SupplierComplianceGate;
 import com.spe.context.supplier.api.SupplierBrief;
 import com.spe.context.supplier.api.SupplierQueryFacade;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditDetails;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -48,30 +53,47 @@ public class PurchaseOrderService {
   private final PurchaseRequisitionLineMapper requisitionLineMapper;
   private final RequisitionService requisitionService;
   private final MasterDataQueryFacade masterDataQueryFacade;
+  private final SupplierComplianceGate supplierComplianceGate;
   private final SupplierQueryFacade supplierQueryFacade;
   private final ApprovalMatrixService approvalMatrixService;
+  private final ProcurementBudgetGuard budgetGuard;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
   private final ProcurementPresenter presenter;
 
   @Transactional(readOnly = true)
   public PageResult<PurchaseOrderSummaryView> page(
-      int page, int size, Long companyId, Long supplierId, String status, String keyword) {
+      int page,
+      int size,
+      Long companyId,
+      Long supplierId,
+      String status,
+      String keyword,
+      long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectivePlant = scope.enforcePlant();
     PageQuery query = PageQuery.of(page, size);
     PurchaseOrderStatus parsed = P2pSupport.parse(PurchaseOrderStatus.class, status, "状态");
     String like = P2pSupport.keyword(keyword);
     List<PurchaseOrder> rows =
         purchaseOrderMapper.findPage(
-            companyId, supplierId, parsed, like, query.offset(), query.size());
+            effectiveCompany, effectivePlant, supplierId, parsed, like, query.offset(), query.size());
     return PageResult.of(
         presenter.purchaseOrders(rows),
-        purchaseOrderMapper.countBy(companyId, supplierId, parsed, like),
+        purchaseOrderMapper.countBy(effectiveCompany, effectivePlant, supplierId, parsed, like),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
-  public PurchaseOrderView detail(long id) {
-    return presenter.purchaseOrder(load(id));
+  public PurchaseOrderView detail(long id, long operatorId) {
+    PurchaseOrder order = load(id);
+    ensureVisible(order, operatorId);
+    return presenter.purchaseOrder(order);
   }
 
   @Transactional
@@ -84,6 +106,7 @@ public class PurchaseOrderService {
       String paymentTerms,
       List<PurchaseOrderLineCommand> commands) {
     CompanyBrief company = requisitionService.requireActiveCompany(companyId);
+    ensureVisible(companyId, plantId, operatorId);
     String normalizedCurrency = requisitionService.resolveCurrency(company, currency);
     requireSupplier(supplierId);
     requirePlant(plantId, companyId);
@@ -126,6 +149,7 @@ public class PurchaseOrderService {
     }
     requireSupplier(supplierId);
     requirePlant(plantId, requisition.getCompanyId());
+    ensureVisible(requisition.getCompanyId(), plantId, operatorId);
 
     List<PurchaseRequisitionLine> prLines = requisitionLineMapper.findByRequisitionId(requisitionId);
     if (prLines.isEmpty()) {
@@ -186,12 +210,14 @@ public class PurchaseOrderService {
       List<PurchaseOrderLineCommand> commands,
       int version) {
     PurchaseOrder current = load(id);
+    ensureVisible(current, operatorId);
     if (current.getCreatedBy() != operatorId) {
       throw new BizException(ErrorCode.FORBIDDEN, "只有创建人可以修改该采购订单");
     }
     requireStatus(current, PurchaseOrderStatus.DRAFT);
     requireSupplier(supplierId);
     requirePlant(plantId, current.getCompanyId());
+    ensureVisible(current.getCompanyId(), plantId, operatorId);
     CompanyBrief company = requisitionService.requireActiveCompany(current.getCompanyId());
     String normalizedCurrency = requisitionService.resolveCurrency(company, currency);
     Normalized normalized = normalize(commands, normalizedCurrency);
@@ -222,8 +248,15 @@ public class PurchaseOrderService {
   }
 
   @Transactional
-  public PurchaseOrderView approve(long id, long operatorId, boolean admin, int version) {
+  public PurchaseOrderView approve(
+      long id,
+      long operatorId,
+      boolean admin,
+      int version,
+      boolean budgetOverride,
+      String budgetOverrideReason) {
     PurchaseOrder current = load(id);
+    ensureVisible(current, operatorId);
     requireStatus(current, PurchaseOrderStatus.DRAFT);
     if (current.getCreatedBy() == operatorId) {
       throw new BizException(ErrorCode.PROCUREMENT_SOD_VIOLATION);
@@ -231,6 +264,17 @@ public class PurchaseOrderService {
     P2pApprovalRule rule =
         approvalMatrixService.requireSatisfied(
             ApprovalDocType.PO, current.getCompanyId(), current.getAmount(), admin);
+    boolean budgetCommitted =
+        budgetGuard.commitPurchaseOrderBudget(
+            current.getCompanyId(),
+            current.getPlantId(),
+            id,
+            current.getCurrency(),
+            current.getAmount(),
+            LocalDate.now(ZoneOffset.UTC),
+            budgetOverride,
+            budgetOverrideReason,
+            operatorId);
     if (purchaseOrderMapper.approve(id, operatorId, version) == 0) {
       throw conflictOrStatus(id, PurchaseOrderStatus.DRAFT, version);
     }
@@ -239,6 +283,11 @@ public class PurchaseOrderService {
     detail.put("supplierId", current.getSupplierId());
     detail.put("requiredRole", rule.getRequiredRole());
     detail.put("approverRole", admin ? "ADMIN" : "MANAGER");
+    detail.put("budgetCommitted", budgetCommitted);
+    if (budgetOverride) {
+      detail.put("budgetOverride", true);
+      detail.put("budgetOverrideReason", budgetOverrideReason == null ? null : budgetOverrideReason.trim());
+    }
     auditFacade.record(
         AuditAction.PURCHASE_ORDER_APPROVE, AuditTargetType.PURCHASE_ORDER, id, detail);
     return presenter.purchaseOrder(load(id));
@@ -249,6 +298,7 @@ public class PurchaseOrderService {
       long id, long operatorId, boolean admin, String comment, int version) {
     String normalizedComment = P2pSupport.required(comment, 500, "驳回意见");
     PurchaseOrder current = load(id);
+    ensureVisible(current, operatorId);
     requireStatus(current, PurchaseOrderStatus.DRAFT);
     if (current.getCreatedBy() == operatorId) {
       throw new BizException(ErrorCode.PROCUREMENT_SOD_VIOLATION);
@@ -269,9 +319,12 @@ public class PurchaseOrderService {
   }
 
   @Transactional
-  public PurchaseOrderView send(long id, int version) {
+  public PurchaseOrderView send(long id, long operatorId, int version) {
     PurchaseOrder current = load(id);
+    ensureVisible(current, operatorId);
     requireStatus(current, PurchaseOrderStatus.APPROVED);
+    supplierComplianceGate.ensureSupplierCanReceiveOrder(
+        current.getCompanyId(), current.getSupplierId());
     if (purchaseOrderMapper.send(id, version) == 0) {
       throw conflictOrStatus(id, PurchaseOrderStatus.APPROVED, version);
     }
@@ -284,12 +337,13 @@ public class PurchaseOrderService {
   }
 
   @Transactional
-  public PurchaseOrderView cancel(long id, int version) {
+  public PurchaseOrderView cancel(long id, long operatorId, int version) {
     // 锁订单头：与收货/开票创建串行，避免“取消检查通过后，收货/发票又插进来”。
     PurchaseOrder current =
         purchaseOrderMapper
             .findByIdForUpdate(id)
             .orElseThrow(() -> new BizException(ErrorCode.PURCHASE_ORDER_NOT_FOUND));
+    ensureVisible(current, operatorId);
     if (current.getStatus() == PurchaseOrderStatus.PARTIAL_RECEIVED
         || current.getStatus() == PurchaseOrderStatus.RECEIVED
         || current.getStatus() == PurchaseOrderStatus.CLOSED) {
@@ -303,6 +357,8 @@ public class PurchaseOrderService {
     }
     // 合同释放出的订单取消后必须释放额度，否则合同消耗永久占用。
     contractConsumptionMapper.deleteByPo(id);
+    // 预算占用同样必须随取消释放；失败则取消整体回滚，避免预算与订单状态不一致。
+    budgetGuard.releasePurchaseOrderBudget(id);
     auditFacade.record(
         AuditAction.PURCHASE_ORDER_CANCEL,
         AuditTargetType.PURCHASE_ORDER,
@@ -315,6 +371,17 @@ public class PurchaseOrderService {
     return purchaseOrderMapper
         .findById(id)
         .orElseThrow(() -> new BizException(ErrorCode.PURCHASE_ORDER_NOT_FOUND));
+  }
+
+  private void ensureVisible(PurchaseOrder order, long operatorId) {
+    ensureVisible(order.getCompanyId(), order.getPlantId(), operatorId);
+  }
+
+  void ensureVisible(long companyId, long plantId, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.allowsPlant(companyId, plantId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   private void auditCreate(PurchaseOrder order, Long sourcePrId) {

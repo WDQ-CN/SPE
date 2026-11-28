@@ -16,11 +16,15 @@ import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * outbox 派发与 Webhook 投递（docs/erp/40 §3）：2xx 成功；失败指数退避，5 次入 DEAD。
@@ -28,6 +32,7 @@ import org.springframework.stereotype.Component;
  * <p>当前为手动/外部触发派发，避免在核心业务事务内同步外呼。加密密钥存库但不回显；
  * 生产应接 KMS 并配定时任务/队列。
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class WebhookDispatcher {
@@ -39,9 +44,11 @@ public class WebhookDispatcher {
   private final WebhookDeliveryMapper deliveryMapper;
   private final WebhookUrlValidator urlValidator;
   private final AuditFacade auditFacade;
+  private final ObjectMapper objectMapper;
   private final HttpClient httpClient = HttpClient.newBuilder()
       .connectTimeout(Duration.ofSeconds(5))
       .build();
+  private final String owner = "dispatcher-" + UUID.randomUUID();
 
   public int dispatch() {
     List<OutboxEvent> due =
@@ -65,12 +72,28 @@ public class WebhookDispatcher {
   }
 
   private boolean dispatchOne(OutboxEvent event, List<EventSubscription> active) {
+    int expectedAttempts = event.getAttempts() == null ? 0 : event.getAttempts();
+    LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+    if (outboxMapper.claim(
+            event.getId(), expectedAttempts, owner, now, now.minusMinutes(5))
+        == 0) {
+      // 租约被其他实例持有/已被 replay 重置 attempt：本次不派发，等下一轮。
+      return false;
+    }
+    Long eventCompanyId = companyIdOf(event.getPayload());
     List<EventSubscription> subscriptions =
         active.stream()
             .filter(subscription -> subscribes(subscription, event.getEventType()))
+            // 订阅按公司隔离：事件载荷带 companyId 时只投递给同公司订阅，避免跨公司泄露。
+            // 历史/自定义事件载荷无 companyId 时保持原有广播语义。
+            .filter(
+                subscription ->
+                    eventCompanyId == null
+                        || eventCompanyId.equals(subscription.getCompanyId()))
             .toList();
     if (subscriptions.isEmpty()) {
-      outboxMapper.markSent(event.getId(), LocalDateTime.now(ZoneOffset.UTC));
+      outboxMapper.markSent(
+          event.getId(), LocalDateTime.now(ZoneOffset.UTC), expectedAttempts, owner);
       return true;
     }
     boolean allOk = true;
@@ -108,13 +131,15 @@ public class WebhookDispatcher {
       }
     }
     if (allOk) {
-      outboxMapper.markSent(event.getId(), LocalDateTime.now(ZoneOffset.UTC));
+      outboxMapper.markSent(
+          event.getId(), LocalDateTime.now(ZoneOffset.UTC), expectedAttempts, owner);
     } else {
-      int attempts = (event.getAttempts() == null ? 0 : event.getAttempts()) + 1;
+      int attempts = expectedAttempts + 1;
       OutboxStatus status = attempts >= MAX_ATTEMPTS ? OutboxStatus.DEAD : OutboxStatus.FAILED;
       LocalDateTime next =
           LocalDateTime.now(ZoneOffset.UTC).plusSeconds(Math.min(300, 1L << Math.min(attempts, 8)));
-      outboxMapper.markFailure(event.getId(), status, attempts, truncate(lastError), next);
+      outboxMapper.markFailure(
+          event.getId(), status, attempts, truncate(lastError), next, expectedAttempts, owner);
     }
     return true;
   }
@@ -156,7 +181,41 @@ public class WebhookDispatcher {
         .anyMatch(type -> type.equalsIgnoreCase(eventType));
   }
 
-  private static String sign(String secret, String timestamp, String payload) {
+  /** 事件载荷中的公司维度；历史/自定义事件可能没有该字段。 */
+  private Long companyIdOf(String payload) {
+    try {
+      JsonNode node = objectMapper.readTree(payload).path("companyId");
+      return node.isNumber() ? node.asLong() : null;
+    } catch (Exception ex) {
+      log.warn("outbox 事件载荷缺少可解析的 companyId，按广播处理", ex);
+      return null;
+    }
+  }
+
+  /**
+   * 入站签名 v2：材料包含 timestamp + eventId + eventType + payload，避免攻击者在时间窗内
+   * 只替换幂等键（eventId）或事件类型重放同一载荷。出站 webhook 仍使用 {@link #sign} 的旧材料。
+   */
+  static String signInbound(
+      String secret, String timestamp, String eventId, String eventType, String payload) {
+    String material =
+        timestamp
+            + "."
+            + (eventId == null ? "" : eventId)
+            + "."
+            + (eventType == null ? "" : eventType)
+            + "."
+            + payload;
+    try {
+      Mac mac = Mac.getInstance("HmacSHA256");
+      mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+      return Hashes.hex(mac.doFinal(material.getBytes(StandardCharsets.UTF_8)));
+    } catch (Exception ex) {
+      throw new IllegalStateException("HMAC 计算失败", ex);
+    }
+  }
+
+  static String sign(String secret, String timestamp, String payload) {
     try {
       Mac mac = Mac.getInstance("HmacSHA256");
       mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));

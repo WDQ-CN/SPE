@@ -49,4 +49,26 @@ public final class AnalyticsViews {
       List<DimensionPoint> dimensions) {}
 
   public record Compare(int year, int quarter, List<CompareRow> rows) {}
+
+  public record ScorecardRow(
+      long supplierId,
+      String supplierCode,
+      String supplierName,
+      String category,
+      BigDecimal performanceScore,
+      String performanceGrade,
+      BigDecimal qualityScore,
+      long inspectionCount,
+      BigDecimal inspectionPassRate,
+      long ncrCount,
+      long openNcrCount,
+      BigDecimal deliveryScore,
+      long poCount,
+      BigDecimal deliveryRate,
+      BigDecimal compositeScore,
+      String riskLevel) {}
+
+  /** 供应商 scorecard（QMS-012）：绩效 50% + 质量 30% + 交付 20%，缺失维度按可用权重归一。 */
+  public record Scorecards(
+      int year, int quarter, long companyId, List<ScorecardRow> rows) {}
 }

@@ -14,6 +14,8 @@ public class InventorySerial {
   @TableId(type = IdType.AUTO)
   private Long id;
 
+  private Long companyId;
+  private Long plantId;
   private String serialNo;
   private Long itemId;
   private Long lotId;

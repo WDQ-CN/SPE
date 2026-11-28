@@ -5,6 +5,7 @@ import com.spe.common.page.PageQuery;
 import com.spe.common.page.PageResult;
 import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
+import com.spe.context.inventory.api.InventoryQualityHoldFacade;
 import com.spe.context.masterdata.api.ItemBrief;
 import com.spe.context.masterdata.api.MasterDataQueryFacade;
 import com.spe.context.quality.api.events.InspectionCompletedEvent;
@@ -14,12 +15,15 @@ import com.spe.context.supplier.api.SupplierQueryFacade;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,10 +37,12 @@ public class InspectionService {
   private final InspectionOrderMapper orderMapper;
   private final InspectionResultMapper resultMapper;
   private final NcrMapper ncrMapper;
+  private final InventoryQualityHoldFacade qualityHoldFacade;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final SupplierQueryFacade supplierQueryFacade;
   private final EventPublisher eventPublisher;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional
   public InspectionPlanView createPlan(
@@ -49,6 +55,7 @@ public class InspectionService {
       String samplingPlan,
       BigDecimal aql,
       List<CharacteristicCommand> characteristics) {
+    ensureCompany(companyId, operatorId);
     masterDataQueryFacade
         .findCompany(companyId)
         .filter(com.spe.context.masterdata.api.CompanyBrief::active)
@@ -99,15 +106,16 @@ public class InspectionService {
         AuditTargetType.INSPECTION_PLAN,
         plan.getId(),
         Map.of("planNo", plan.getPlanNo(), "itemId", itemId, "type", plan.getInspectionType()));
-    return planDetail(plan.getId());
+    return planDetail(plan.getId(), operatorId);
   }
 
   @Transactional
-  public InspectionPlanView activatePlan(long id) {
+  public InspectionPlanView activatePlan(long id, long operatorId) {
     InspectionPlan plan =
         planMapper
             .lockById(id)
             .orElseThrow(() -> new BizException(ErrorCode.INSPECTION_PLAN_NOT_FOUND));
+    ensureCompany(plan.getCompanyId(), operatorId);
     if (planMapper.markActive(id, LocalDateTime.now(ZoneOffset.UTC)) == 0) {
       throw new BizException(ErrorCode.INSPECTION_PLAN_STATUS_INVALID);
     }
@@ -116,11 +124,29 @@ public class InspectionService {
         AuditTargetType.INSPECTION_PLAN,
         id,
         Map.of("planNo", plan.getPlanNo()));
-    return planDetail(id);
+    return planDetail(id, operatorId);
   }
 
   @Transactional
   public InspectionOrderView createOrder(
+      long operatorId,
+      long companyId,
+      long planId,
+      String sourceType,
+      Long sourceId,
+      Long sourceLineId,
+      long itemId,
+      Long supplierId,
+      String lotNo,
+      BigDecimal qty) {
+    ensureCompany(companyId, operatorId);
+    return createOrderInternal(
+        operatorId, companyId, planId, sourceType, sourceId, sourceLineId, itemId, supplierId, lotNo, qty);
+  }
+
+  /** 系统内部入口（收货自动 IQC）：调用方已完成公司校验，操作者为系统。 */
+  @Transactional
+  InspectionOrderView createOrderInternal(
       long operatorId,
       long companyId,
       long planId,
@@ -162,21 +188,28 @@ public class InspectionService {
     order.setQty(qty.setScale(6, java.math.RoundingMode.HALF_UP));
     order.setStatus(InspectionStatus.PENDING);
     order.setCreatedBy(operatorId);
-    orderMapper.insert(order);
+    try {
+      orderMapper.insert(order);
+    } catch (DuplicateKeyException ex) {
+      throw new BizException(
+          ErrorCode.INSPECTION_STATUS_INVALID, "该来源行已创建检验单，不能重复创建");
+    }
     auditFacade.record(
         AuditAction.INSPECTION_ORDER_CREATE,
         AuditTargetType.INSPECTION_ORDER,
         order.getId(),
         Map.of("orderNo", order.getOrderNo(), "itemId", itemId, "qty", order.getQty()));
-    return orderDetail(order.getId());
+    return orderDetailInternal(order.getId());
   }
 
   @Transactional
-  public InspectionOrderView recordResults(long id, List<ResultCommand> commands) {
+  public InspectionOrderView recordResults(
+      long id, List<ResultCommand> commands, long operatorId) {
     InspectionOrder order =
         orderMapper
             .lockById(id)
             .orElseThrow(() -> new BizException(ErrorCode.INSPECTION_NOT_FOUND));
+    ensureCompany(order.getCompanyId(), operatorId);
     if (order.getStatus() != InspectionStatus.PENDING
         && order.getStatus() != InspectionStatus.IN_PROGRESS) {
       throw new BizException(ErrorCode.INSPECTION_STATUS_INVALID);
@@ -209,6 +242,9 @@ public class InspectionService {
     Long ncrId = null;
     if (failed) {
       ncrId = openNcr(order, commands);
+    } else if ("GOODS_RECEIPT".equals(order.getSourceType())) {
+      // 放行才解除质量隔离；失败时保持冻结，等待 NCR 处置决定。
+      qualityHoldFacade.releaseInspectionHold(id);
     }
     auditFacade.record(
         AuditAction.INSPECTION_RESULT_RECORD,
@@ -223,25 +259,32 @@ public class InspectionService {
             order.getSupplierId(),
             order.getLotNo(),
             target.name()));
-    return orderDetail(id);
+    return orderDetail(id, operatorId);
   }
 
   @Transactional(readOnly = true)
-  public PageResult<InspectionPlan> pagePlans(int page, int size, long companyId) {
+  public PageResult<InspectionPlan> pagePlans(
+      int page, int size, long companyId, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
     PageQuery query = PageQuery.of(page, size);
     return PageResult.of(
-        planMapper.findPage(companyId, query.offset(), query.size()),
-        planMapper.countBy(companyId),
+        planMapper.findPage(effectiveCompany, query.offset(), query.size()),
+        planMapper.countBy(effectiveCompany),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
-  public InspectionPlanView planDetail(long id) {
+  public InspectionPlanView planDetail(long id, long operatorId) {
     InspectionPlan plan =
         planMapper
             .findById(id)
             .orElseThrow(() -> new BizException(ErrorCode.INSPECTION_PLAN_NOT_FOUND));
+    ensureCompany(plan.getCompanyId(), operatorId);
     ItemBrief item = masterDataQueryFacade.findItem(plan.getItemId()).orElse(null);
     return new InspectionPlanView(
         plan.getId(),
@@ -273,25 +316,44 @@ public class InspectionService {
 
   @Transactional(readOnly = true)
   public PageResult<InspectionOrder> pageOrders(
-      int page, int size, Long companyId, String status) {
+      int page, int size, Long companyId, String status, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
     PageQuery query = PageQuery.of(page, size);
     InspectionStatus parsed =
         status == null || status.isBlank()
             ? null
             : parseStatus(status);
     return PageResult.of(
-        orderMapper.findPage(companyId, parsed, query.offset(), query.size()),
-        orderMapper.countBy(companyId, parsed),
+        orderMapper.findPage(effectiveCompany, parsed, query.offset(), query.size()),
+        orderMapper.countBy(effectiveCompany, parsed),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
-  public InspectionOrderView orderDetail(long id) {
+  public InspectionOrderView orderDetail(long id, long operatorId) {
     InspectionOrder order =
         orderMapper
             .findById(id)
             .orElseThrow(() -> new BizException(ErrorCode.INSPECTION_NOT_FOUND));
+    ensureCompany(order.getCompanyId(), operatorId);
+    return orderView(order);
+  }
+
+  private InspectionOrderView orderDetailInternal(long id) {
+    InspectionOrder order =
+        orderMapper
+            .findById(id)
+            .orElseThrow(() -> new BizException(ErrorCode.INSPECTION_NOT_FOUND));
+    return orderView(order);
+  }
+
+  private InspectionOrderView orderView(InspectionOrder order) {
+    long id = order.getId();
     Ncr ncr = ncrMapper.findByInspectionId(id).orElse(null);
     return new InspectionOrderView(
         order.getId(),
@@ -321,6 +383,12 @@ public class InspectionService {
                         result.getResult(),
                         result.getRemark()))
             .toList());
+  }
+
+  private void ensureCompany(long companyId, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   private Long openNcr(InspectionOrder order, List<ResultCommand> commands) {

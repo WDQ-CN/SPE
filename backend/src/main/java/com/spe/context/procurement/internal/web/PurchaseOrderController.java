@@ -7,6 +7,7 @@ import com.spe.context.procurement.internal.PurchaseOrderLineCommand;
 import com.spe.context.procurement.internal.PurchaseOrderService;
 import com.spe.context.procurement.internal.PurchaseOrderSummaryView;
 import com.spe.context.procurement.internal.PurchaseOrderView;
+import com.spe.context.procurement.internal.web.dto.ApprovePurchaseOrderRequest;
 import com.spe.context.procurement.internal.web.dto.CreatePurchaseOrderRequest;
 import com.spe.context.procurement.internal.web.dto.RejectRequest;
 import com.spe.context.procurement.internal.web.dto.UpdatePurchaseOrderRequest;
@@ -44,14 +45,17 @@ public class PurchaseOrderController {
       @RequestParam(required = false) Long companyId,
       @RequestParam(required = false) Long supplierId,
       @RequestParam(required = false) @Size(max = 24, message = "状态长度不得超过 24") String status,
-      @RequestParam(required = false) @Size(max = 100, message = "关键字长度不得超过 100") String keyword) {
+      @RequestParam(required = false) @Size(max = 100, message = "关键字长度不得超过 100") String keyword,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
     return Result.ok(
-        purchaseOrderService.page(page, size, companyId, supplierId, status, keyword));
+        purchaseOrderService.page(
+            page, size, companyId, supplierId, status, keyword, operator.uid()));
   }
 
   @GetMapping("/{id}")
-  public Result<PurchaseOrderView> detail(@PathVariable long id) {
-    return Result.ok(purchaseOrderService.detail(id));
+  public Result<PurchaseOrderView> detail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(purchaseOrderService.detail(id, operator.uid()));
   }
 
   @PostMapping
@@ -99,12 +103,17 @@ public class PurchaseOrderController {
   @PostMapping("/{id}/approve")
   public Result<PurchaseOrderView> approve(
       @PathVariable long id,
-      @Valid @RequestBody VersionedRequest request,
+      @Valid @RequestBody ApprovePurchaseOrderRequest request,
       @AuthenticationPrincipal AuthenticatedOperator operator,
       Authentication authentication) {
     return Result.ok(
         purchaseOrderService.approve(
-            id, operator.uid(), ProcurementWebSupport.isAdmin(authentication), request.version()));
+            id,
+            operator.uid(),
+            ProcurementWebSupport.isAdmin(authentication),
+            request.version(),
+            Boolean.TRUE.equals(request.budgetOverride()),
+            request.budgetOverrideReason()));
   }
 
   @PostMapping("/{id}/reject")
@@ -124,13 +133,17 @@ public class PurchaseOrderController {
 
   @PostMapping("/{id}/send")
   public Result<PurchaseOrderView> send(
-      @PathVariable long id, @Valid @RequestBody VersionedRequest request) {
-    return Result.ok(purchaseOrderService.send(id, request.version()));
+      @PathVariable long id,
+      @Valid @RequestBody VersionedRequest request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(purchaseOrderService.send(id, operator.uid(), request.version()));
   }
 
   @PostMapping("/{id}/cancel")
   public Result<PurchaseOrderView> cancel(
-      @PathVariable long id, @Valid @RequestBody VersionedRequest request) {
-    return Result.ok(purchaseOrderService.cancel(id, request.version()));
+      @PathVariable long id,
+      @Valid @RequestBody VersionedRequest request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(purchaseOrderService.cancel(id, operator.uid(), request.version()));
   }
 }

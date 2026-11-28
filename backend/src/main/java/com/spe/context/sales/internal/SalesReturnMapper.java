@@ -14,8 +14,9 @@ import org.apache.ibatis.annotations.Update;
 public interface SalesReturnMapper extends BaseMapper<SalesReturn> {
 
   String COLUMNS =
-      "id, return_no, company_id, customer_id, shipment_id, order_id, currency, status,"
-          + " net_amount, tax_amount, total_amount, reason, credited_at, version, created_by,"
+      "id, return_no, company_id, customer_id, shipment_id, order_id, currency, exchange_rate,"
+          + " status, net_amount, tax_amount, total_amount, base_net_amount, base_tax_amount,"
+          + " base_total_amount, base_cost_total, reason, credited_at, version, created_by,"
           + " created_at";
 
   String SEARCH_CONDITION =
@@ -56,4 +57,12 @@ public interface SalesReturnMapper extends BaseMapper<SalesReturn> {
       WHERE id = #{id} AND status = 'REQUESTED'
       """)
   int markCredited(@Param("id") long id, @Param("now") LocalDateTime now);
+
+  /** 截至 asOf 的已贷项总额（按本位币），供 AR 子账对账（FIN-004/FIN-007）。 */
+  @Select(
+      "SELECT COALESCE(SUM(base_total_amount), 0) FROM sales_return"
+          + " WHERE company_id = #{companyId} AND status = 'CREDITED'"
+          + " AND credited_at < DATE_ADD(#{asOf}, INTERVAL 1 DAY)")
+  java.math.BigDecimal sumCreditedAsOf(
+      @Param("companyId") long companyId, @Param("asOf") java.time.LocalDate asOf);
 }

@@ -5,6 +5,10 @@ import com.spe.common.page.PageQuery;
 import com.spe.common.page.PageResult;
 import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
+import com.spe.context.masterdata.api.CompanyBrief;
+import com.spe.context.masterdata.api.CurrencyRateQueryFacade;
+import com.spe.context.masterdata.api.CurrencyRateType;
+import com.spe.context.masterdata.api.MasterDataQueryFacade;
 import com.spe.context.procurement.api.PaymentRequestStatus;
 import com.spe.context.procurement.api.SupplierInvoiceStatus;
 import com.spe.context.procurement.api.events.PaymentPaidEvent;
@@ -12,6 +16,8 @@ import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +43,8 @@ public class PaymentService {
   private final AuditFacade auditFacade;
   private final EventPublisher eventPublisher;
   private final InvoicePresenter presenter;
+  private final MasterDataQueryFacade masterDataQueryFacade;
+  private final CurrencyRateQueryFacade currencyRateQueryFacade;
 
   @Transactional(readOnly = true)
   public PageResult<PaymentSummaryView> page(
@@ -89,6 +97,9 @@ public class PaymentService {
     payment.setInvoiceId(invoiceId);
     payment.setAmount(normalizedAmount);
     payment.setCurrency(invoice.getCurrency());
+    payment.setExchangeRate(invoice.getExchangeRate());
+    payment.setBaseAmount(P2pSupport.price(normalizedAmount.multiply(invoice.getExchangeRate())));
+    payment.setFxGainLoss(BigDecimal.ZERO);
     payment.setStatus(PaymentRequestStatus.REQUESTED);
     payment.setRequestedBy(operatorId);
     payment.setVersion(0);
@@ -98,6 +109,7 @@ public class PaymentService {
     detail.put("invoiceId", invoiceId);
     detail.put("supplierId", invoice.getSupplierId());
     detail.put("amount", normalizedAmount);
+    detail.put("baseAmount", payment.getBaseAmount());
     detail.put("outstandingBefore", outstanding);
     auditFacade.record(
         AuditAction.PAYMENT_REQUEST_CREATE, AuditTargetType.PAYMENT, payment.getId(), detail);
@@ -159,15 +171,40 @@ public class PaymentService {
     if (goodsReceiptMapper.countPostedByPoAndCreator(invoice.getPoId(), operatorId) > 0) {
       throw new BizException(ErrorCode.PROCUREMENT_SOD_VIOLATION, "收货人不能执行付款");
     }
-    if (paymentMapper.markPaid(id, version) == 0) {
+    CompanyBrief company =
+        masterDataQueryFacade
+            .findCompany(payment.getCompanyId())
+            .orElseThrow(() -> new BizException(ErrorCode.COMPANY_NOT_FOUND));
+    LocalDate today = LocalDate.now(ZoneOffset.UTC);
+    BigDecimal paymentRate =
+        company.baseCurrency().equals(payment.getCurrency())
+            ? BigDecimal.ONE
+            : currencyRateQueryFacade
+                .findEffective(
+                    payment.getCompanyId(), payment.getCurrency(), CurrencyRateType.SPOT, today)
+                .map(rate -> rate.rate())
+                .orElseThrow(
+                    () ->
+                        new BizException(
+                            ErrorCode.PROCUREMENT_FX_RATE_MISSING,
+                            "缺少 " + payment.getCurrency() + " 在 " + today + " 的生效汇率"));
+    BigDecimal bankBase = P2pSupport.price(payment.getAmount().multiply(paymentRate));
+    BigDecimal fxGainLoss = bankBase.subtract(payment.getBaseAmount());
+    if (paymentMapper.markPaid(id, version, paymentRate, bankBase, fxGainLoss) == 0) {
       throw conflictOrStatus(id, version);
     }
+    payment.setPaymentExchangeRate(paymentRate);
+    payment.setBankBaseAmount(bankBase);
+    payment.setFxGainLoss(fxGainLoss);
     if (invoiceMapper.registerPayment(payment.getInvoiceId(), payment.getAmount()) == 0) {
       throw new BizException(ErrorCode.PAYMENT_EXCEEDS_INVOICE, "发票已付金额发生变化，请刷新后重试");
     }
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("invoiceId", payment.getInvoiceId());
     detail.put("amount", payment.getAmount());
+    detail.put("baseAmount", payment.getBaseAmount());
+    detail.put("bankBaseAmount", bankBase);
+    detail.put("fxGainLoss", fxGainLoss);
     auditFacade.record(AuditAction.PAYMENT_PAY, AuditTargetType.PAYMENT, id, detail);
     eventPublisher.publish(
         new PaymentPaidEvent(
@@ -176,7 +213,10 @@ public class PaymentService {
             payment.getCompanyId(),
             payment.getCurrency(),
             payment.getAmount(),
-            java.time.LocalDate.now()));
+            payment.getBaseAmount(),
+            bankBase,
+            fxGainLoss,
+            today));
     log.info("付款登记 {}：发票 {}，金额 {}", payment.getDocNo(), payment.getInvoiceId(), payment.getAmount());
     return presenter.payment(load(id));
   }

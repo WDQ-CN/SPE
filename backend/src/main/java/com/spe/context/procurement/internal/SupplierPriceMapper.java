@@ -26,12 +26,14 @@ public interface SupplierPriceMapper extends BaseMapper<SupplierPrice> {
       FROM supplier_price
       WHERE supplier_id = #{supplierId} AND status = 'ACTIVE'
         AND valid_from &lt;= #{date} AND (valid_to IS NULL OR valid_to &gt;= #{date})
+        <if test="companyId != null">AND company_id = #{companyId}</if>
         <if test="itemId != null">AND item_id = #{itemId}</if>
       ORDER BY CASE source_type WHEN 'CONTRACT' THEN 0 WHEN 'AWARD' THEN 1 ELSE 2 END,
                valid_from DESC, min_qty DESC, id DESC
       </script>
       """)
   List<SupplierPrice> findEffective(
+      @Param("companyId") Long companyId,
       @Param("supplierId") long supplierId,
       @Param("itemId") Long itemId,
       @Param("date") LocalDate date);

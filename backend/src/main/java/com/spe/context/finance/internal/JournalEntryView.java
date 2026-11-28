@@ -18,6 +18,7 @@ public record JournalEntryView(
     String description,
     BigDecimal totalAmount,
     String status,
+    Long reversedById,
     long createdBy,
     String createdByName,
     LocalDateTime postedAt,

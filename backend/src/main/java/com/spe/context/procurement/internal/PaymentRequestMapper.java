@@ -14,8 +14,9 @@ import org.apache.ibatis.annotations.Update;
 public interface PaymentRequestMapper extends BaseMapper<PaymentRequest> {
 
   String COLUMNS =
-      "id, doc_no, company_id, supplier_id, invoice_id, amount, currency, status, requested_by,"
-          + " approved_by, approved_at, paid_at, version, created_at, updated_at";
+      "id, doc_no, company_id, supplier_id, invoice_id, amount, currency, exchange_rate,"
+          + " base_amount, payment_exchange_rate, bank_base_amount, fx_gain_loss, status,"
+          + " requested_by, approved_by, approved_at, paid_at, version, created_at, updated_at";
 
   String SEARCH_CONDITION =
       """
@@ -49,6 +50,24 @@ public interface PaymentRequestMapper extends BaseMapper<PaymentRequest> {
   Optional<PaymentRequest> findById(@Param("id") long id);
 
   @Select(
+      "SELECT " + COLUMNS + " FROM payment_request"
+          + " WHERE id = #{id} AND company_id = #{companyId} AND status = 'PAID'")
+  Optional<PaymentRequest> findPaidById(
+      @Param("id") long id, @Param("companyId") long companyId);
+
+  /** 自动匹配需要完整候选；不能 LIMIT 截断，否则大公司会静默漏配。 */
+  @Select(
+      "SELECT " + COLUMNS + " FROM payment_request"
+          + " WHERE company_id = #{companyId} AND currency = #{currency} AND status = 'PAID'"
+          + " AND paid_at >= #{from} AND paid_at < DATE_ADD(#{to}, INTERVAL 1 DAY)"
+          + " ORDER BY paid_at, id")
+  List<PaymentRequest> findPaidBetween(
+      @Param("companyId") long companyId,
+      @Param("currency") String currency,
+      @Param("from") java.time.LocalDate from,
+      @Param("to") java.time.LocalDate to);
+
+  @Select(
       "SELECT COALESCE(SUM(amount), 0) FROM payment_request"
           + " WHERE invoice_id = #{invoiceId} AND status IN ('REQUESTED','APPROVED')")
   java.math.BigDecimal sumActiveByInvoice(@Param("invoiceId") long invoiceId);
@@ -66,8 +85,16 @@ public interface PaymentRequestMapper extends BaseMapper<PaymentRequest> {
 
   @Update(
       """
-      UPDATE payment_request SET status = 'PAID', paid_at = CURRENT_TIMESTAMP(3), version = version + 1
+      UPDATE payment_request
+      SET status = 'PAID', paid_at = CURRENT_TIMESTAMP(3), version = version + 1,
+          payment_exchange_rate = #{paymentRate}, bank_base_amount = #{bankBase},
+          fx_gain_loss = #{fxGainLoss}
       WHERE id = #{id} AND status = 'APPROVED' AND version = #{version}
       """)
-  int markPaid(@Param("id") long id, @Param("version") int version);
+  int markPaid(
+      @Param("id") long id,
+      @Param("version") int version,
+      @Param("paymentRate") java.math.BigDecimal paymentRate,
+      @Param("bankBase") java.math.BigDecimal bankBase,
+      @Param("fxGainLoss") java.math.BigDecimal fxGainLoss);
 }

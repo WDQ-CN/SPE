@@ -10,6 +10,8 @@ import com.spe.context.masterdata.api.WarehouseBrief;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
@@ -35,6 +37,7 @@ public class InventoryCountService {
   private final InventoryValuationService valuationService;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional
   public InventoryCountView create(
@@ -55,6 +58,7 @@ public class InventoryCountService {
     if (plant.companyId() != companyId) {
       throw new BizException(ErrorCode.WAREHOUSE_NOT_FOUND, "仓库不属于指定公司");
     }
+    ensureWarehouse(companyId, warehouseId);
     List<InventoryStock> snapshot =
         stockMapper.findForSnapshot(companyId, warehouseId, itemId, lotId, locationId);
     if (snapshot.isEmpty()) {
@@ -63,6 +67,7 @@ public class InventoryCountService {
     InventoryCount count = new InventoryCount();
     count.setCountNo(InventorySupport.documentNo("CNT"));
     count.setCompanyId(companyId);
+    count.setPlantId(plant.id());
     count.setWarehouseId(warehouseId);
     count.setStatus(InventoryCountStatus.DRAFT);
     count.setSnapshotAt(LocalDateTime.now());
@@ -92,6 +97,7 @@ public class InventoryCountService {
   @Transactional
   public InventoryCountView recordCounts(long id, List<CountCommand> commands) {
     InventoryCount count = lock(id);
+    ensureVisible(count);
     if (count.getStatus() != InventoryCountStatus.DRAFT
         && count.getStatus() != InventoryCountStatus.COUNTING) {
       throw new BizException(ErrorCode.INVENTORY_COUNT_STATUS_INVALID);
@@ -121,6 +127,7 @@ public class InventoryCountService {
   @Transactional
   public InventoryCountView submit(long id) {
     InventoryCount count = lock(id);
+    ensureVisible(count);
     if (count.getStatus() != InventoryCountStatus.DRAFT
         && count.getStatus() != InventoryCountStatus.COUNTING) {
       throw new BizException(ErrorCode.INVENTORY_COUNT_STATUS_INVALID);
@@ -146,6 +153,7 @@ public class InventoryCountService {
   @Transactional
   public InventoryCountView approve(long id) {
     InventoryCount count = lock(id);
+    ensureVisible(count);
     if (count.getStatus() != InventoryCountStatus.REVIEW) {
       throw new BizException(ErrorCode.INVENTORY_COUNT_STATUS_INVALID);
     }
@@ -171,6 +179,7 @@ public class InventoryCountService {
   @Transactional
   public InventoryCountView post(long id) {
     InventoryCount count = lock(id);
+    ensureVisible(count);
     if (count.getStatus() != InventoryCountStatus.APPROVED) {
       throw new BizException(ErrorCode.INVENTORY_COUNT_STATUS_INVALID);
     }
@@ -282,6 +291,7 @@ public class InventoryCountService {
   @Transactional
   public InventoryCountView cancel(long id) {
     InventoryCount count = lock(id);
+    ensureVisible(count);
     if (count.getStatus() == InventoryCountStatus.POSTED
         || count.getStatus() == InventoryCountStatus.CANCELED) {
       throw new BizException(ErrorCode.INVENTORY_COUNT_STATUS_INVALID);
@@ -300,11 +310,30 @@ public class InventoryCountService {
   @Transactional(readOnly = true)
   public PageResult<InventoryCount> page(
       int page, int size, Long companyId, Long warehouseId, String status) {
+    DataScope scope = dataScopeFacade.scopeOf(InventorySupport.currentOperatorId());
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long scopedWarehouse = scope.enforceWarehouse();
+    if (scopedWarehouse != null
+        && warehouseId != null
+        && !scopedWarehouse.equals(warehouseId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectivePlant = scope.enforcePlant();
+    Long effectiveWarehouse = scopedWarehouse != null ? scopedWarehouse : warehouseId;
     PageQuery query = PageQuery.of(page, size);
     InventoryCountStatus parsed = parseStatus(status);
     return PageResult.of(
-        countMapper.findPage(companyId, warehouseId, parsed, query.offset(), query.size()),
-        countMapper.countBy(companyId, warehouseId, parsed),
+        countMapper.findPage(
+            effectiveCompany,
+            effectivePlant,
+            effectiveWarehouse,
+            parsed,
+            query.offset(),
+            query.size()),
+        countMapper.countBy(effectiveCompany, effectivePlant, effectiveWarehouse, parsed),
         query.page(),
         query.size());
   }
@@ -315,6 +344,7 @@ public class InventoryCountService {
         countMapper
             .findById(id)
             .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "盘点单不存在"));
+    ensureVisible(count);
     return new InventoryCountView(
         count.getId(),
         count.getCountNo(),
@@ -339,6 +369,28 @@ public class InventoryCountService {
                         line.getVarianceQty(),
                         line.getReason()))
             .toList());
+  }
+
+  private void ensureVisible(InventoryCount count) {
+    ensureWarehouse(count.getCompanyId(), count.getWarehouseId());
+  }
+
+  private void ensureWarehouse(long companyId, long warehouseId) {
+    DataScope scope = dataScopeFacade.scopeOf(InventorySupport.currentOperatorId());
+    if (scope.isAll()) {
+      return;
+    }
+    WarehouseBrief warehouse =
+        masterDataQueryFacade
+            .findWarehouse(warehouseId)
+            .orElseThrow(() -> new BizException(ErrorCode.WAREHOUSE_NOT_FOUND));
+    PlantBrief plant =
+        masterDataQueryFacade
+            .findPlant(warehouse.plantId())
+            .orElseThrow(() -> new BizException(ErrorCode.PLANT_NOT_FOUND));
+    if (!scope.allowsWarehouse(companyId, plant.id(), warehouseId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   private InventoryCount lock(long id) {

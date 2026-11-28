@@ -19,6 +19,11 @@ public record NcrView(
     NcrStatus status,
     NcrDisposition disposition,
     String reason,
+    Long proposedBy,
+    LocalDateTime proposedAt,
+    Long approvedBy,
+    LocalDateTime approvedAt,
+    String rejectReason,
     LocalDateTime createdAt,
     LocalDateTime dispositionedAt,
     LocalDateTime closedAt) {}

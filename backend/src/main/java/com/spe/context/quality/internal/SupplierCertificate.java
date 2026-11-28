@@ -23,6 +23,9 @@ public class SupplierCertificate {
   private LocalDate validFrom;
   private LocalDate validTo;
   private CertificateStatus status;
+  private LocalDateTime revokedAt;
+  private Long revokedBy;
+  private String revokeReason;
   private Long createdBy;
   private LocalDateTime createdAt;
 }

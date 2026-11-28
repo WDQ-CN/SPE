@@ -18,5 +18,11 @@ public record WorkflowDefinitionView(
     LocalDateTime activatedAt,
     List<Node> nodes) {
 
-  public record Node(long id, int seqNo, String name, String approverRole) {}
+  public record Node(
+      long id,
+      int seqNo,
+      String name,
+      String approverRole,
+      Integer slaMinutes,
+      String escalationRole) {}
 }

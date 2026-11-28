@@ -2,6 +2,8 @@ package com.spe.context.inventory.internal;
 
 import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import com.spe.context.inventory.api.InventoryStockValuation;
 import com.spe.context.inventory.api.InventoryValuationFacade;
 import com.spe.context.masterdata.api.ItemBrief;
@@ -37,6 +39,7 @@ public class InventoryValuationService implements InventoryValuationFacade {
   private final InventoryStockMapper stockMapper;
   private final InventoryLotMapper lotMapper;
   private final MasterDataQueryFacade masterDataQueryFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   /** 入库建层；AVCO 不建层。重复移动直接跳过（来源唯一键）。 */
   @Transactional
@@ -118,7 +121,18 @@ public class InventoryValuationService implements InventoryValuationFacade {
   }
 
   @Transactional(readOnly = true)
-  public InventoryValuationReportView report(long companyId, Long warehouseId) {
+  public InventoryValuationReportView report(long companyId, Long warehouseId, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long scopedWarehouse = scope.enforceWarehouse();
+    if (scopedWarehouse != null
+        && warehouseId != null
+        && !scopedWarehouse.equals(warehouseId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveWarehouse = scopedWarehouse != null ? scopedWarehouse : warehouseId;
     List<InventoryStockValuation> valuations = valuations(companyId);
     Map<Long, ItemBrief> items =
         masterDataQueryFacade
@@ -138,7 +152,7 @@ public class InventoryValuationService implements InventoryValuationFacade {
                 .collect(Collectors.toMap(InventoryLot::getId, Function.identity()));
     List<InventoryValuationRowView> rows =
         valuations.stream()
-            .filter(row -> warehouseId == null || row.warehouseId() == warehouseId)
+            .filter(row -> effectiveWarehouse == null || row.warehouseId() == effectiveWarehouse)
             .map(
                 row -> {
                   ItemBrief item = items.get(row.itemId());
@@ -160,7 +174,7 @@ public class InventoryValuationService implements InventoryValuationFacade {
     BigDecimal total = rows.stream()
         .map(InventoryValuationRowView::value)
         .reduce(BigDecimal.ZERO, BigDecimal::add);
-    return new InventoryValuationReportView(companyId, warehouseId, rows, total);
+    return new InventoryValuationReportView(companyId, effectiveWarehouse, rows, total);
   }
 
   @Override

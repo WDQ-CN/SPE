@@ -25,6 +25,12 @@ public interface BomHeaderMapper extends BaseMapper<BomHeader> {
 
   @Select(
       "SELECT " + COLUMNS + " FROM bom_header WHERE company_id = #{companyId}"
+          + " AND item_id = #{itemId} AND status = 'ACTIVE' ORDER BY id DESC LIMIT 1")
+  Optional<BomHeader> findActiveByItem(
+      @Param("companyId") long companyId, @Param("itemId") long itemId);
+
+  @Select(
+      "SELECT " + COLUMNS + " FROM bom_header WHERE company_id = #{companyId}"
           + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}")
   List<BomHeader> findPage(
       @Param("companyId") long companyId,

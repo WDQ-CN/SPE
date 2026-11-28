@@ -4,11 +4,14 @@ import com.spe.common.page.PageResult;
 import com.spe.common.security.AuthenticatedOperator;
 import com.spe.common.web.Result;
 import com.spe.context.manufacturing.internal.WorkOrder;
+import com.spe.context.manufacturing.internal.WorkOrderCostView;
+import com.spe.context.manufacturing.internal.WorkOrderOperationService;
 import com.spe.context.manufacturing.internal.WorkOrderService;
 import com.spe.context.manufacturing.internal.WorkOrderView;
 import com.spe.context.manufacturing.internal.web.dto.CreateWorkOrderRequest;
 import com.spe.context.manufacturing.internal.web.dto.IssueWorkOrderRequest;
 import com.spe.context.manufacturing.internal.web.dto.ReceiptWorkOrderRequest;
+import com.spe.context.manufacturing.internal.web.dto.ReportOperationRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -34,14 +37,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class WorkOrderController {
 
   private final WorkOrderService workOrderService;
+  private final WorkOrderOperationService operationService;
 
   @GetMapping
   public Result<PageResult<WorkOrder>> list(
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
       @RequestParam(required = false) Long companyId,
-      @RequestParam(required = false) @Size(max = 16) String status) {
-    return Result.ok(workOrderService.page(page, size, companyId, status));
+      @RequestParam(required = false) @Size(max = 16) String status,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(workOrderService.page(page, size, companyId, status, operator.uid()));
   }
 
   @PostMapping
@@ -59,13 +64,21 @@ public class WorkOrderController {
   }
 
   @GetMapping("/{id}")
-  public Result<WorkOrderView> detail(@PathVariable long id) {
-    return Result.ok(workOrderService.detail(id));
+  public Result<WorkOrderView> detail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(workOrderService.detail(id, operator.uid()));
+  }
+
+  @GetMapping("/{id}/cost")
+  public Result<WorkOrderCostView> cost(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(workOrderService.cost(id, operator.uid()));
   }
 
   @PostMapping("/{id}/release")
-  public Result<WorkOrderView> release(@PathVariable long id) {
-    return Result.ok(workOrderService.release(id));
+  public Result<WorkOrderView> release(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(workOrderService.release(id, operator.uid()));
   }
 
   @PostMapping("/{id}/issues")
@@ -102,7 +115,24 @@ public class WorkOrderController {
   }
 
   @PostMapping("/{id}/close")
-  public Result<WorkOrderView> close(@PathVariable long id) {
-    return Result.ok(workOrderService.close(id));
+  public Result<WorkOrderView> close(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(workOrderService.close(id, operator.uid()));
+  }
+
+  @PostMapping("/{id}/operations/{operationId}/report")
+  public Result<WorkOrderView> reportOperation(
+      @PathVariable long id,
+      @PathVariable long operationId,
+      @Valid @RequestBody ReportOperationRequest request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(
+        operationService.report(
+            id,
+            operationId,
+            operator.uid(),
+            request.qtyGood(),
+            request.qtyScrap(),
+            request.minutes()));
   }
 }

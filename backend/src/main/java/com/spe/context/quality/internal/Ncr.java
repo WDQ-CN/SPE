@@ -30,6 +30,11 @@ public class Ncr {
   private String reason;
   private Long createdBy;
   private LocalDateTime createdAt;
+  private Long proposedBy;
+  private LocalDateTime proposedAt;
+  private Long approvedBy;
+  private LocalDateTime approvedAt;
+  private String rejectReason;
   private LocalDateTime dispositionedAt;
   private LocalDateTime closedAt;
 }

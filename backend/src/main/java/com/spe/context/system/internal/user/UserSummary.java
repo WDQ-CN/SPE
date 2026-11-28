@@ -1,5 +1,6 @@
 package com.spe.context.system.internal.user;
 
+import com.spe.context.system.api.DataScopeType;
 import com.spe.context.system.api.Department;
 import com.spe.context.system.api.Role;
 import com.spe.context.system.api.UserStatus;
@@ -14,6 +15,10 @@ public record UserSummary(
     String name,
     Role role,
     Department department,
+    DataScopeType dataScope,
+    Long dataCompanyId,
+    Long dataPlantId,
+    Long dataWarehouseId,
     UserStatus status,
     Integer version) {
 
@@ -24,6 +29,10 @@ public record UserSummary(
         user.getName(),
         user.getRole(),
         user.getDepartment(),
+        user.getDataScope() == null ? DataScopeType.ALL : user.getDataScope(),
+        user.getDataCompanyId(),
+        user.getDataPlantId(),
+        user.getDataWarehouseId(),
         user.getStatus(),
         user.getVersion());
   }

@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Min;
 import com.spe.context.reporting.internal.ReportDefinition;
 import com.spe.context.reporting.internal.ReportRunView;
 import com.spe.context.reporting.internal.ReportService;
+import com.spe.context.reporting.internal.web.dto.ReportCaliberRequest;
 import com.spe.context.reporting.internal.web.dto.RunReportRequest;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -42,6 +43,22 @@ public class ReportController {
     return Result.ok(reportService.definitions());
   }
 
+  /** 口径登记（BI-008）：指标定义/数据范围/刷新频率/负责人；变更审计留痕。 */
+  @PostMapping("/{id}/caliber")
+  public Result<ReportDefinition> updateCaliber(
+      @PathVariable long id,
+      @Valid @RequestBody ReportCaliberRequest request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(
+        reportService.updateCaliber(
+            id,
+            request.caliber(),
+            request.dataScopeNote(),
+            request.refreshNote(),
+            request.ownerId(),
+            operator.uid()));
+  }
+
   @PostMapping("/{code}/runs")
   public Result<ReportRunView> run(
       @PathVariable String code,
@@ -51,27 +68,59 @@ public class ReportController {
         reportService.run(code, request.companyId(), request.asOf(), operator.uid()));
   }
 
+  @PostMapping("/{code}/runs/async")
+  public Result<ReportRunView> runAsync(
+      @PathVariable String code,
+      @Valid @RequestBody RunReportRequest request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(
+        reportService.requestAsync(code, request.companyId(), request.asOf(), operator.uid()));
+  }
+
+  @PostMapping("/runs/{id}/retry")
+  public Result<ReportRunView> retry(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(reportService.retry(id, operator.uid()));
+  }
+
   @GetMapping("/runs")
   public Result<PageResult<ReportRunView>> runs(
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
-      @RequestParam(required = false) Long companyId) {
-    return Result.ok(reportService.pageRuns(page, size, companyId));
+      @RequestParam(required = false) Long companyId,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(reportService.pageRuns(page, size, companyId, operator.uid()));
   }
 
   @GetMapping("/runs/{id}")
-  public Result<ReportRunView> detail(@PathVariable long id) {
-    return Result.ok(reportService.detail(id));
+  public Result<ReportRunView> detail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(reportService.detail(id, operator.uid()));
   }
 
   @GetMapping("/runs/{id}/download")
-  public ResponseEntity<byte[]> download(@PathVariable long id) {
-    ReportService.Csv csv = reportService.csv(id);
+  public ResponseEntity<byte[]> download(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    ReportService.Csv csv = reportService.csv(id, operator.uid());
     return ResponseEntity.ok()
         .header(
             HttpHeaders.CONTENT_DISPOSITION,
             ContentDisposition.attachment().filename(csv.filename()).build().toString())
         .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
         .body(csv.content());
+  }
+
+  @GetMapping("/runs/{id}/export.xlsx")
+  public ResponseEntity<byte[]> exportExcel(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    ReportService.Excel excel = reportService.excel(id, operator.uid());
+    return ResponseEntity.ok()
+        .header(
+            HttpHeaders.CONTENT_DISPOSITION,
+            ContentDisposition.attachment().filename(excel.filename()).build().toString())
+        .contentType(
+            MediaType.parseMediaType(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        .body(excel.content());
   }
 }

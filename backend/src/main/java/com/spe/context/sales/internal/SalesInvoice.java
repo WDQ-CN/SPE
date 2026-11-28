@@ -21,10 +21,14 @@ public class SalesInvoice {
   private Long customerId;
   private Long orderId;
   private String currency;
+  private BigDecimal exchangeRate;
   private SalesInvoiceStatus status;
   private BigDecimal netAmount;
   private BigDecimal taxAmount;
   private BigDecimal totalAmount;
+  private BigDecimal baseNetAmount;
+  private BigDecimal baseTaxAmount;
+  private BigDecimal baseTotalAmount;
   private BigDecimal paidAmount;
   private LocalDateTime issuedAt;
   private LocalDate dueDate;

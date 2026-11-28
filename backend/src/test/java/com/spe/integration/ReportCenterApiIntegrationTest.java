@@ -56,6 +56,34 @@ class ReportCenterApiIntegrationTest extends AbstractIntegrationTest {
             .andReturn();
     String text = csv.getResponse().getContentAsString(StandardCharsets.UTF_8);
     assertThat(text).contains("qtyOnHand").contains("10.0");
+    // BI-010：CSV 首行为导出水印，含报表编码、运行号与操作人
+    assertThat(text).startsWith("导出自 SPE 报表中心 · INVENTORY_STOCK · run#" + runId);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM audit_log WHERE action = 'REPORT_RUN_DOWNLOAD'"
+                    + " AND target_id = ?",
+                Long.class,
+                runId))
+        .isEqualTo(1);
+
+    MvcResult xlsx =
+        mockMvc
+            .perform(authed(get("/api/reports/runs/" + runId + "/export.xlsx"), admin))
+            .andExpect(status().isOk())
+            .andReturn();
+    byte[] bytes = xlsx.getResponse().getContentAsByteArray();
+    assertThat(bytes.length).isGreaterThan(100);
+    assertThat(bytes[0]).isEqualTo((byte) 'P');
+    assertThat(bytes[1]).isEqualTo((byte) 'K');
+    assertThat(xlsx.getResponse().getContentType()).contains("spreadsheetml");
+    // BI-010：XLSX 导出同样记审计（CSV 1 次 + XLSX 1 次）
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM audit_log WHERE action = 'REPORT_RUN_DOWNLOAD'"
+                    + " AND target_id = ? AND detail LIKE '%XLSX%'",
+                Long.class,
+                runId))
+        .isEqualTo(1);
 
     JsonNode empty =
         performOk(

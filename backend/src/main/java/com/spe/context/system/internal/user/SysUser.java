@@ -3,6 +3,7 @@ package com.spe.context.system.internal.user;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.spe.context.system.api.DataScopeType;
 import com.spe.context.system.api.Department;
 import com.spe.context.system.api.Role;
 import com.spe.context.system.api.UserStatus;
@@ -33,8 +34,16 @@ public class SysUser {
 
   private Department department;
 
+  private DataScopeType dataScope;
+  private Long dataCompanyId;
+  private Long dataPlantId;
+  private Long dataWarehouseId;
+
   private UserStatus status;
 
   /** 乐观锁版本：一切状态迁移与档案修改都以它 + 前置条件做守卫（06 §2.4）。 */
   private Integer version;
+
+  private String mfaSecret;
+  private Boolean mfaEnabled;
 }

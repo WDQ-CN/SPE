@@ -39,9 +39,17 @@ public interface MasterDataQueryFacade {
   Optional<BigDecimal> findPurchasePrice(
       long itemId, String uom, BigDecimal qty, String currency, LocalDate date);
 
-  /** 生效的科目映射：同事件取 `valid_from` 最近且不晚于业务日期的一条。 */
+  /** 生效销售价；返回空表示没有可用销售价目。 */
+  Optional<BigDecimal> findSalesPrice(
+      long itemId, String uom, BigDecimal qty, String currency, LocalDate date);
+
+  /** 生效的科目映射：同事件取 `valid_from` 最近且不晚于业务日期的一条（默认 dimension=''）。 */
   Optional<AccountMappingBrief> findEffectiveAccountMapping(
       long companyId, String eventType, LocalDate date);
+
+  /** 按 dimension 取生效映射；dimension 为空按 '' 处理（费用报销按类别配置科目）。 */
+  Optional<AccountMappingBrief> findEffectiveAccountMapping(
+      long companyId, String eventType, String dimension, LocalDate date);
 
   Optional<GlAccountBrief> findAccount(long accountId);
 

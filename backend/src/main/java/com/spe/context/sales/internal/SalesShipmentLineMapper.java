@@ -45,4 +45,30 @@ public interface SalesShipmentLineMapper extends BaseMapper<SalesShipmentLine> {
       """)
   int increaseReturned(
       @Param("id") long id, @Param("qty") java.math.BigDecimal qty);
+
+  /**
+   * 按物料 + 发货月份（YYYY-MM）汇总已发货数量，供预测准确率回算（MFG-010）。
+   * 取消单不计；WHERE 用发货时间范围以便命中 (company_id, shipped_at) 索引。
+   */
+  @Select(
+      """
+      <script>
+      SELECT l.item_id AS itemId, DATE_FORMAT(s.shipped_at, '%Y-%m') AS period,
+             COALESCE(SUM(l.qty), 0) AS qty
+      FROM sales_shipment_line l
+      JOIN sales_shipment s ON s.id = l.shipment_id
+      WHERE s.company_id = #{companyId}
+        AND s.status IN ('SHIPPED', 'DELIVERED')
+        AND s.shipped_at &gt;= #{fromDate}
+        AND s.shipped_at &lt; #{toDateExclusive}
+      GROUP BY l.item_id, DATE_FORMAT(s.shipped_at, '%Y-%m')
+      ORDER BY l.item_id, period
+      </script>
+      """)
+  List<ShippedPeriodRow> sumShippedByPeriod(
+      @Param("companyId") long companyId,
+      @Param("fromDate") java.time.LocalDateTime fromDate,
+      @Param("toDateExclusive") java.time.LocalDateTime toDateExclusive);
+
+  record ShippedPeriodRow(long itemId, String period, java.math.BigDecimal qty) {}
 }

@@ -26,7 +26,9 @@ import org.apache.ibatis.annotations.Update;
 public interface SysUserMapper extends BaseMapper<SysUser> {
 
   /** 列表/详情共用的列清单（03 §51 P3-4）：加列只改这里。 */
-  String COLUMNS = "id, username, name, role, department, status, version";
+  String COLUMNS =
+      "id, username, name, role, department, data_scope, data_company_id, data_plant_id,"
+          + " data_warehouse_id, status, version";
 
   /** 分页取列表。`OFFSET` 由 Service 按「page 从 1 开始」换算（11 §11 / 09 D8）。 */
   @Select(
@@ -57,6 +59,7 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
    * <p>⚠️ 这是 `06 §8` 那条"列表一律走 {@code PageQuery} 分页"的**登记例外**（`11 §9` 有记录）：
    * 规模按 01 是 50 用户，而选择器要一次拿全才能搜索与回填已选值；代价是这里必须**自带硬上限**，
    * 否则这个端点就成了"全表导出"。上限由 {@code UserService.OPTION_LIMIT} 传入，不在 SQL 里写死。
+   * 按 id 降序：新增账号必须出现在选择器里，升序截断会让新账号在大用户量下永久不可选。
    */
   @Select(
       """
@@ -68,7 +71,7 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
         AND role IN
         <foreach item="role" collection="roles" open="(" separator="," close=")">#{role}</foreach>
       </if>
-      ORDER BY id
+      ORDER BY id DESC
       LIMIT #{limit}
       </script>
       """)
@@ -78,11 +81,55 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
   /** 登录用：唯一需要读出 `password_hash` 的查询，仅供 {@code AuthService} 内校验口令。 */
   @Select(
       """
-      SELECT id, username, password_hash, name, role, department, status, version
+      SELECT id, username, password_hash, name, role, department, status, version,
+             data_scope, data_company_id, data_plant_id, data_warehouse_id,
+             mfa_secret, mfa_enabled
       FROM sys_user
       WHERE username = #{username}
       """)
   Optional<SysUser> findByUsernameForAuth(@Param("username") String username);
+
+  @Select(
+      """
+      SELECT id, username, password_hash, name, role, department, status, version,
+             data_scope, data_company_id, data_plant_id, data_warehouse_id,
+             mfa_secret, mfa_enabled
+      FROM sys_user WHERE id = #{id}
+      """)
+  Optional<SysUser> findByIdForAuth(@Param("id") long id);
+
+  @Update("UPDATE sys_user SET mfa_secret = #{secret} WHERE id = #{id} AND status = 'ENABLED'")
+  int setMfaSecret(@Param("id") long id, @Param("secret") String secret);
+
+  @Update(
+      "UPDATE sys_user SET mfa_enabled = 1, version = version + 1"
+          + " WHERE id = #{id} AND mfa_secret = #{secret} AND status = 'ENABLED'")
+  int enableMfa(@Param("id") long id, @Param("secret") String secret);
+
+  @Update(
+      "UPDATE sys_user SET mfa_enabled = 0, mfa_secret = NULL, version = version + 1"
+          + " WHERE id = #{id} AND mfa_enabled = 1")
+  int disableMfa(@Param("id") long id);
+
+  @Select(
+      """
+      SELECT id, role, data_scope, data_company_id, data_plant_id, data_warehouse_id
+      FROM sys_user WHERE id = #{id}
+      """)
+  Optional<SysUser> findScopeById(@Param("id") long id);
+
+  @Update(
+      "UPDATE sys_user SET data_scope = #{scope}, data_company_id = #{companyId},"
+          + " data_plant_id = #{plantId}, data_warehouse_id = #{warehouseId},"
+          + " version = version + 1"
+          + " WHERE id = #{id} AND version = #{version} AND role <> 'ADMIN'")
+  int updateDataScope(
+      @Param("id") long id,
+      @Param("scope") String scope,
+      @Param("companyId") Long companyId,
+      @Param("plantId") Long plantId,
+      @Param("warehouseId") Long warehouseId,
+      @Param("version") int version);
 
   /**
    * 按部门 + 角色查在职用户 id（升序）——P3 发布任务的自动指派用（13 §E12）。
@@ -126,6 +173,22 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
       </script>
       """)
   List<Long> findEnabledIdsByRoles(@Param("roles") Collection<Role> roles);
+
+  /** 按角色 + 公司查在职用户；companyId 为空时不过滤（语义同 findEnabledIdsByRoles）。 */
+  @Select(
+      """
+      <script>
+      SELECT id FROM sys_user
+      WHERE status = 'ENABLED' AND role IN
+      <foreach item="item" collection="roles" open="(" separator="," close=")">#{item}</foreach>
+      <if test="companyId != null">
+        AND (data_scope = 'ALL' OR data_company_id = #{companyId})
+      </if>
+      ORDER BY id
+      </script>
+      """)
+  List<Long> findEnabledIdsByRolesAndCompany(
+      @Param("roles") Collection<Role> roles, @Param("companyId") Long companyId);
 
   @Select("SELECT COUNT(*) FROM sys_user WHERE username = #{username}")
   long countByUsername(@Param("username") String username);

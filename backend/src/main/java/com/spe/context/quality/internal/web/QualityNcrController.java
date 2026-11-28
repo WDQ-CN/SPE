@@ -40,8 +40,9 @@ public class QualityNcrController {
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
       @RequestParam(required = false) Long companyId,
-      @RequestParam(required = false) @Size(max = 16) String status) {
-    return Result.ok(ncrCapaService.pageNcr(page, size, companyId, status));
+      @RequestParam(required = false) @Size(max = 16) String status,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(ncrCapaService.pageNcr(page, size, companyId, status, operator.uid()));
   }
 
   @PostMapping("/ncrs")
@@ -60,19 +61,38 @@ public class QualityNcrController {
   }
 
   @GetMapping("/ncrs/{id}")
-  public Result<NcrView> detail(@PathVariable long id) {
-    return Result.ok(ncrCapaService.ncrDetail(id));
+  public Result<NcrView> detail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(ncrCapaService.ncrDetail(id, operator.uid()));
   }
 
   @PostMapping("/ncrs/{id}/disposition")
   public Result<NcrView> dispose(
-      @PathVariable long id, @Valid @RequestBody QualityRequests.DisposeNcr request) {
-    return Result.ok(ncrCapaService.dispose(id, request.disposition(), request.reason()));
+      @PathVariable long id,
+      @Valid @RequestBody QualityRequests.DisposeNcr request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(
+        ncrCapaService.dispose(id, request.disposition(), request.reason(), operator.uid()));
+  }
+
+  @PostMapping("/ncrs/{id}/disposition/approve")
+  public Result<NcrView> approveDisposition(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(ncrCapaService.approveDisposition(id, operator.uid()));
+  }
+
+  @PostMapping("/ncrs/{id}/disposition/reject")
+  public Result<NcrView> rejectDisposition(
+      @PathVariable long id,
+      @Valid @RequestBody QualityRequests.RejectNcrDisposition request,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(ncrCapaService.rejectDisposition(id, request.reason(), operator.uid()));
   }
 
   @PostMapping("/ncrs/{id}/close")
-  public Result<NcrView> close(@PathVariable long id) {
-    return Result.ok(ncrCapaService.close(id));
+  public Result<NcrView> close(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(ncrCapaService.close(id, operator.uid()));
   }
 
   @GetMapping("/capas")
@@ -80,8 +100,9 @@ public class QualityNcrController {
       @RequestParam(defaultValue = "1") @Min(1) int page,
       @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size,
       @RequestParam(required = false) Long companyId,
-      @RequestParam(required = false) @Size(max = 16) String status) {
-    return Result.ok(ncrCapaService.pageCapa(page, size, companyId, status));
+      @RequestParam(required = false) @Size(max = 16) String status,
+      @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(ncrCapaService.pageCapa(page, size, companyId, status, operator.uid()));
   }
 
   @PostMapping("/capas")
@@ -94,8 +115,9 @@ public class QualityNcrController {
   }
 
   @GetMapping("/capas/{id}")
-  public Result<CapaView> capaDetail(@PathVariable long id) {
-    return Result.ok(ncrCapaService.capaDetail(id));
+  public Result<CapaView> capaDetail(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(ncrCapaService.capaDetail(id, operator.uid()));
   }
 
   @PostMapping("/capas/{id}/verify")
@@ -105,7 +127,8 @@ public class QualityNcrController {
   }
 
   @PostMapping("/capas/{id}/close")
-  public Result<CapaView> closeCapa(@PathVariable long id) {
-    return Result.ok(ncrCapaService.closeCapa(id));
+  public Result<CapaView> closeCapa(
+      @PathVariable long id, @AuthenticationPrincipal AuthenticatedOperator operator) {
+    return Result.ok(ncrCapaService.closeCapa(id, operator.uid()));
   }
 }

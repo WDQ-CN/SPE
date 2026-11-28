@@ -19,6 +19,7 @@ public interface InventoryReservationMapper extends BaseMapper<InventoryReservat
   String SEARCH_CONDITION =
       """
       <where>
+        <if test="companyId != null">AND company_id = #{companyId}</if>
         <if test="warehouseId != null">AND warehouse_id = #{warehouseId}</if>
         <if test="itemId != null">AND item_id = #{itemId}</if>
         <if test="status != null">AND status = #{status}</if>
@@ -29,6 +30,7 @@ public interface InventoryReservationMapper extends BaseMapper<InventoryReservat
       "<script>SELECT " + COLUMNS + " FROM inventory_reservation " + SEARCH_CONDITION
           + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}</script>")
   List<InventoryReservation> findPage(
+      @Param("companyId") Long companyId,
       @Param("warehouseId") Long warehouseId,
       @Param("itemId") Long itemId,
       @Param("status") InventoryReservationStatus status,
@@ -37,6 +39,7 @@ public interface InventoryReservationMapper extends BaseMapper<InventoryReservat
 
   @Select("<script>SELECT COUNT(*) FROM inventory_reservation " + SEARCH_CONDITION + "</script>")
   long countBy(
+      @Param("companyId") Long companyId,
       @Param("warehouseId") Long warehouseId,
       @Param("itemId") Long itemId,
       @Param("status") InventoryReservationStatus status);

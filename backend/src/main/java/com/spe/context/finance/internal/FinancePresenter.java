@@ -51,6 +51,7 @@ public class FinancePresenter {
         entry.getDescription(),
         entry.getTotalAmount(),
         entry.getStatus(),
+        entry.getReversedById(),
         entry.getCreatedBy(),
         creator == null ? null : creator.name(),
         entry.getPostedAt(),
@@ -77,6 +78,7 @@ public class FinancePresenter {
                   row.getDescription(),
                   row.getTotalAmount(),
                   row.getStatus(),
+                  row.getReversedById(),
                   row.getPostedAt());
             })
         .toList();

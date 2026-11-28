@@ -6,16 +6,24 @@ import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
 import com.spe.context.masterdata.api.CompanyBrief;
 import com.spe.context.masterdata.api.CustomerBrief;
+import com.spe.context.masterdata.api.ItemBrief;
 import com.spe.context.masterdata.api.MasterDataQueryFacade;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,9 +35,15 @@ public class SalesOrderService {
   private final SalesOrderMapper orderMapper;
   private final SalesOrderLineMapper lineMapper;
   private final SalesLineBuilder lineBuilder;
+  private final SalesPriceListGuard priceListGuard;
+  private final SalesAtpService atpService;
   private final MasterDataQueryFacade masterDataQueryFacade;
   private final SalesPresenter presenter;
   private final AuditFacade auditFacade;
+  private final DataScopeFacade dataScopeFacade;
+
+  @Value("${spe.sales.min-margin-rate:0.10}")
+  private BigDecimal minMarginRate;
 
   @Transactional
   public SalesOrderView create(
@@ -44,9 +58,12 @@ public class SalesOrderService {
             .findCompany(companyId)
             .filter(CompanyBrief::active)
             .orElseThrow(() -> new BizException(ErrorCode.COMPANY_NOT_FOUND));
+    ensureCompany(companyId, operatorId);
     CustomerBrief customer = requireCustomer(customerId);
     String normalizedCurrency = SalesSupport.resolveCurrency(company, customer, currency);
     SalesLineBuilder.Result built = lineBuilder.build(commands);
+    priceListGuard.ensureAtLeastListPrice(
+        normalizedCurrency, built.lines(), LocalDate.now(ZoneOffset.UTC));
     SalesOrder order = new SalesOrder();
     order.setOrderNo(SalesSupport.docNo("SO"));
     order.setCompanyId(companyId);
@@ -78,6 +95,7 @@ public class SalesOrderService {
   @Transactional
   public SalesOrderView createFromQuote(
       long operatorId, SalesQuote quote, List<SalesQuoteLine> quoteLines) {
+    ensureCompany(quote.getCompanyId(), operatorId);
     CustomerBrief customer = requireCustomer(quote.getCustomerId());
     List<SalesLineCommand> commands =
         quoteLines.stream()
@@ -92,6 +110,8 @@ public class SalesOrderService {
                         line.getTaxRate()))
             .toList();
     SalesLineBuilder.Result built = lineBuilder.build(commands);
+    priceListGuard.ensureAtLeastListPrice(
+        quote.getCurrency(), built.lines(), LocalDate.now(ZoneOffset.UTC));
     SalesOrder order = new SalesOrder();
     order.setOrderNo(SalesSupport.docNo("SO"));
     order.setCompanyId(quote.getCompanyId());
@@ -119,8 +139,14 @@ public class SalesOrderService {
   }
 
   @Transactional
-  public SalesOrderView confirm(long id, long operatorId) {
+  public SalesOrderView confirm(
+      long id,
+      long operatorId,
+      boolean overrideAtp,
+      boolean overridePrice,
+      String overrideReason) {
     SalesOrder order = lock(id);
+    ensureCompany(order.getCompanyId(), operatorId);
     if (order.getStatus() != SalesOrderStatus.DRAFT) {
       throw new BizException(ErrorCode.SALES_ORDER_STATUS_INVALID);
     }
@@ -130,20 +156,134 @@ public class SalesOrderService {
           ErrorCode.SALES_CREDIT_EXCEEDED,
           "可用信用 " + customer.availableCredit() + "，订单金额 " + order.getTotalAmount());
     }
+    SalesPriceCheckView priceCheck = evaluatePrice(order);
+    String reason = overrideReason == null ? null : overrideReason.trim();
+    if (!priceCheck.sufficient()) {
+      if (!overridePrice) {
+        String details =
+            priceCheck.violations().stream()
+                .limit(5)
+                .map(
+                    violation ->
+                        (violation.itemCode() == null
+                                ? "#" + violation.itemId()
+                                : violation.itemCode())
+                            + " 单价 "
+                            + violation.unitPrice()
+                            + " 低于底线 "
+                            + violation.floorPrice())
+                .collect(java.util.stream.Collectors.joining("；"));
+        throw new BizException(
+            ErrorCode.SALES_PRICE_BELOW_FLOOR,
+            "最低毛利率 " + priceCheck.minMarginRate() + "：" + details);
+      }
+      if (reason == null || reason.isEmpty()) {
+        throw new BizException(ErrorCode.SALES_PRICE_OVERRIDE_REASON_REQUIRED);
+      }
+    }
+    SalesOrderAtpView atp = atpService.assess(id);
+    if (!atp.sufficient()) {
+      if (!overrideAtp) {
+        String shortages =
+            atp.items().stream()
+                .filter(item -> item.shortageQty().signum() > 0)
+                .limit(5)
+                .map(
+                    item ->
+                        (item.itemCode() == null ? "#" + item.itemId() : item.itemCode())
+                            + " 缺 "
+                            + item.shortageQty())
+                .collect(java.util.stream.Collectors.joining("；"));
+        throw new BizException(ErrorCode.SALES_ATP_INSUFFICIENT, "ATP 不足：" + shortages);
+      }
+      if (reason == null || reason.isEmpty()) {
+        throw new BizException(ErrorCode.SALES_ATP_OVERRIDE_REASON_REQUIRED);
+      }
+    }
     if (orderMapper.markConfirmed(id, operatorId, LocalDateTime.now(ZoneOffset.UTC)) == 0) {
       throw new BizException(ErrorCode.SALES_ORDER_STATUS_INVALID);
     }
+    Map<String, Object> detail = new java.util.LinkedHashMap<>();
+    detail.put("orderNo", order.getOrderNo());
+    detail.put("amount", order.getTotalAmount());
+    detail.put("priceOverride", !priceCheck.sufficient() && overridePrice);
+    detail.put("atpOverride", !atp.sufficient() && overrideAtp);
+    if ((!priceCheck.sufficient() && overridePrice || !atp.sufficient() && overrideAtp)
+        && reason != null) {
+      detail.put("overrideReason", reason);
+    }
     auditFacade.record(
-        AuditAction.SALES_ORDER_CONFIRM,
-        AuditTargetType.SALES_ORDER,
-        id,
-        Map.of("orderNo", order.getOrderNo(), "amount", order.getTotalAmount()));
+        AuditAction.SALES_ORDER_CONFIRM, AuditTargetType.SALES_ORDER, id, detail);
     return presenter.order(orderMapper.findById(id).orElseThrow());
+  }
+
+  /** 销售价底线检查：行净单价（含折扣）不得低于标准成本 ×（1+最低毛利率）。 */
+  @Transactional(readOnly = true)
+  public SalesPriceCheckView priceCheck(long id, long operatorId) {
+    SalesOrder order =
+        orderMapper
+            .findById(id)
+            .orElseThrow(() -> new BizException(ErrorCode.SALES_ORDER_NOT_FOUND));
+    ensureCompany(order.getCompanyId(), operatorId);
+    return evaluatePrice(order);
+  }
+
+  private SalesPriceCheckView evaluatePrice(SalesOrder order) {
+    BigDecimal rate =
+        (minMarginRate == null ? BigDecimal.ZERO : minMarginRate)
+            .max(BigDecimal.ZERO)
+            .min(new BigDecimal("0.90"));
+    List<SalesOrderLine> lines = lineMapper.findByOrderId(order.getId());
+    Map<Long, ItemBrief> items =
+        lines.isEmpty()
+            ? Map.of()
+            : masterDataQueryFacade
+                .findItems(lines.stream().map(SalesOrderLine::getItemId).distinct().toList())
+                .stream()
+                .collect(Collectors.toMap(ItemBrief::id, Function.identity()));
+    List<SalesPriceCheckView.Violation> violations = new ArrayList<>();
+    for (SalesOrderLine line : lines) {
+      ItemBrief item = items.get(line.getItemId());
+      BigDecimal cost = item == null || item.standardCost() == null ? BigDecimal.ZERO : item.standardCost();
+      if (cost.signum() <= 0) {
+        continue;
+      }
+      BigDecimal netUnit =
+          line.getUnitPrice()
+              .multiply(BigDecimal.ONE.subtract(line.getDiscountRate()))
+              .setScale(4, java.math.RoundingMode.HALF_UP);
+      BigDecimal floor = cost.multiply(BigDecimal.ONE.add(rate)).setScale(4, java.math.RoundingMode.HALF_UP);
+      if (netUnit.compareTo(floor) < 0) {
+        BigDecimal marginRate =
+            netUnit.signum() == 0
+                ? BigDecimal.valueOf(-1)
+                : netUnit
+                    .subtract(cost)
+                    .divide(netUnit, 4, java.math.RoundingMode.HALF_UP);
+        violations.add(
+            new SalesPriceCheckView.Violation(
+                line.getId(),
+                line.getItemId(),
+                item == null ? null : item.code(),
+                netUnit,
+                floor,
+                marginRate));
+      }
+    }
+    return new SalesPriceCheckView(violations.isEmpty(), rate, violations);
+  }
+
+  @Transactional(readOnly = true)
+  public SalesOrderAtpView atp(long id, long operatorId) {
+    SalesOrder order = load(id);
+    ensureCompany(order.getCompanyId(), operatorId);
+    return atpService.assess(id);
   }
 
   @Transactional
   public SalesOrderView cancel(long id, long operatorId) {
     SalesOrder order = lock(id);
+    ensureCompany(order.getCompanyId(), operatorId);
     if (orderMapper.markCanceled(id, LocalDateTime.now(ZoneOffset.UTC)) == 0) {
       throw new BizException(ErrorCode.SALES_ORDER_STATUS_INVALID);
     }
@@ -157,22 +297,29 @@ public class SalesOrderService {
 
   @Transactional(readOnly = true)
   public PageResult<SalesOrder> page(
-      int page, int size, Long companyId, Long customerId, String status) {
+      int page, int size, Long companyId, Long customerId, String status, long operatorId) {
+    DataScope scope = dataScopeFacade.scopeOf(operatorId);
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
     PageQuery query = PageQuery.of(page, size);
     SalesOrderStatus parsed =
         status == null || status.isBlank()
             ? null
             : parseStatus(status);
     return PageResult.of(
-        orderMapper.findPage(companyId, customerId, parsed, query.offset(), query.size()),
-        orderMapper.countBy(companyId, customerId, parsed),
+        orderMapper.findPage(effectiveCompany, customerId, parsed, query.offset(), query.size()),
+        orderMapper.countBy(effectiveCompany, customerId, parsed),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
-  public SalesOrderView detail(long id) {
-    return presenter.order(load(id));
+  public SalesOrderView detail(long id, long operatorId) {
+    SalesOrder order = load(id);
+    ensureCompany(order.getCompanyId(), operatorId);
+    return presenter.order(order);
   }
 
   private void insertLines(long orderId, List<SalesSupport.CalculatedLine> lines) {
@@ -206,6 +353,12 @@ public class SalesOrderService {
     return orderMapper
         .findById(id)
         .orElseThrow(() -> new BizException(ErrorCode.SALES_ORDER_NOT_FOUND));
+  }
+
+  private void ensureCompany(long companyId, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
   }
 
   private SalesOrder lock(long id) {

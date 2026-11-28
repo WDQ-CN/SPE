@@ -3,6 +3,7 @@ package com.spe.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -10,6 +11,7 @@ import com.spe.context.system.api.Role;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -394,6 +396,263 @@ class P2pInvoicePaymentApiIntegrationTest extends AbstractIntegrationTest {
         .andExpect(jsonPath("$.code").value(2225));
   }
 
+  @Test
+  @DisplayName("外币发票按汇率折本位币过账；付款汇兑损失/收益与 AP 对账")
+  void foreignCurrencyInvoiceAndPayment() throws Exception {
+    String admin = login(ADMIN_USERNAME, ADMIN_PASSWORD);
+    Setup setup = setupReceivedOrder(admin);
+    String ap = loginAs(admin, "w4-fx-ap", Role.MANAGER);
+    String invoiceApprover = loginAs(admin, "w4-fx-inv-approver", Role.ADMIN);
+    String financeManager = loginAs(admin, "w4-fx-fin-mgr", Role.MANAGER);
+    String payer = loginAs(admin, "w4-fx-payer", Role.MANAGER);
+    long fxLoss = insertAccount(setup.companyId(), "6701", "汇兑损失", "EXPENSE", "DEBIT");
+    long fxGain = insertAccount(setup.companyId(), "6051", "汇兑收益", "REVENUE", "CREDIT");
+    insertMapping(setup.companyId(), "FX_GAIN_LOSS", fxLoss, fxGain, null);
+    // 汇率生效日与业务日期都按 UTC 取：服务端以 UTC 判定「当日生效汇率」，
+    // 测试若用本机时区（东八区凌晨已跨日）会构造出「费率明天才生效」的假失败。
+    String today = LocalDate.now(ZoneOffset.UTC).toString();
+
+    JsonNode rate =
+        performOk(
+            authed(
+                json(
+                    post("/api/masterdata/currency-rates"),
+                    Map.of(
+                        "companyId", setup.companyId(),
+                        "currency", "USD",
+                        "rateType", "SPOT",
+                        "rate", new BigDecimal("10"),
+                        "validFrom", today)),
+                admin));
+    long rateId = rate.path("id").asLong();
+
+    JsonNode invoice =
+        performOk(
+            authed(
+                json(
+                    post("/api/procurement/invoices"),
+                    Map.of(
+                        "poId", setup.poId(),
+                        "supplierInvoiceNo", "FX-INV-1",
+                        "invoiceDate", today,
+                        "dueDate", LocalDate.now().plusDays(30).toString(),
+                        "currency", "USD",
+                        "taxAmount", BigDecimal.ZERO,
+                        "lines", List.of(Map.of(
+                            "poLineId", setup.poLineId(),
+                            "qty", 10,
+                            "unitPrice", 10)))),
+                ap));
+    long invoiceId = invoice.path("id").asLong();
+    assertThat(invoice.path("status").asText()).isEqualTo("MATCHED");
+    assertThat(invoice.path("exchangeRate").decimalValue()).isEqualByComparingTo("10");
+    assertThat(invoice.path("netAmount").decimalValue()).isEqualByComparingTo("100");
+    assertThat(invoice.path("baseNetAmount").decimalValue()).isEqualByComparingTo("1000");
+    assertThat(invoice.path("baseTotalAmount").decimalValue()).isEqualByComparingTo("1000");
+
+    JsonNode approvedInvoice =
+        performOk(
+            authed(
+                json(
+                    post("/api/procurement/invoices/" + invoiceId + "/approve"),
+                    Map.of("version", invoice.path("version").asInt())),
+                invoiceApprover));
+    assertThat(approvedInvoice.path("status").asText()).isEqualTo("APPROVED");
+    // 外币发票按本位币过账
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT currency FROM finance_journal_entry WHERE source_type = 'SUPPLIER_INVOICE'"
+                    + " AND source_id = ?",
+                String.class,
+                invoiceId))
+        .isEqualTo("CNY");
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(l.debit), 0) FROM finance_journal_line l"
+                    + " JOIN finance_journal_entry e ON e.id = l.entry_id"
+                    + " WHERE e.source_type = 'SUPPLIER_INVOICE' AND e.source_id = ?",
+                BigDecimal.class,
+                invoiceId))
+        .isEqualByComparingTo("1000");
+
+    // 付款日汇率升至 11：付 50 USD → AP 冲减 500，银行支出 550，汇兑损失 50
+    performOk(
+        authed(
+            json(
+                put("/api/masterdata/currency-rates/" + rateId),
+                Map.of("rate", new BigDecimal("11"), "validFrom", today, "version", 0)),
+            admin));
+    JsonNode payment =
+        performOk(
+            authed(
+                json(
+                    post("/api/procurement/payments"),
+                    Map.of("invoiceId", invoiceId, "amount", new BigDecimal("50"))),
+                financeManager));
+    long paymentId = payment.path("id").asLong();
+    assertThat(payment.path("baseAmount").decimalValue()).isEqualByComparingTo("500");
+    JsonNode approvedPayment =
+        performOk(
+            authed(
+                json(
+                    post("/api/procurement/payments/" + paymentId + "/approve"),
+                    Map.of("version", payment.path("version").asInt())),
+                invoiceApprover));
+    JsonNode paid =
+        performOk(
+            authed(
+                json(
+                    post("/api/procurement/payments/" + paymentId + "/pay"),
+                    Map.of("version", approvedPayment.path("version").asInt())),
+                payer));
+    assertThat(paid.path("status").asText()).isEqualTo("PAID");
+    assertThat(paid.path("paymentExchangeRate").decimalValue()).isEqualByComparingTo("11");
+    assertThat(paid.path("bankBaseAmount").decimalValue()).isEqualByComparingTo("550");
+    assertThat(paid.path("fxGainLoss").decimalValue()).isEqualByComparingTo("50");
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT currency FROM finance_journal_entry WHERE source_type = 'PAYMENT'"
+                    + " AND source_id = ?",
+                String.class,
+                paymentId))
+        .isEqualTo("CNY");
+    assertThat(
+            debitOf(paymentId, idOf("gl_account", "2202")))
+        .isEqualByComparingTo("500");
+    assertThat(
+            creditOf(paymentId, idOf("gl_account", "1002")))
+        .isEqualByComparingTo("550");
+    assertThat(debitOf(paymentId, fxLoss)).isEqualByComparingTo("50");
+    JsonNode partialInvoice =
+        performOk(authed(get("/api/procurement/invoices/" + invoiceId), ap));
+    assertThat(partialInvoice.path("status").asText()).isEqualTo("PARTIALLY_PAID");
+    assertThat(partialInvoice.path("paidAmount").decimalValue()).isEqualByComparingTo("50");
+
+    // 付款日汇率跌至 9：再付 50 USD → 汇兑收益 50
+    performOk(
+        authed(
+            json(
+                put("/api/masterdata/currency-rates/" + rateId),
+                Map.of("rate", new BigDecimal("9"), "validFrom", today, "version", 1)),
+            admin));
+    JsonNode payment2 =
+        performOk(
+            authed(
+                json(
+                    post("/api/procurement/payments"),
+                    Map.of("invoiceId", invoiceId, "amount", new BigDecimal("50"))),
+                financeManager));
+    long payment2Id = payment2.path("id").asLong();
+    JsonNode approvedPayment2 =
+        performOk(
+            authed(
+                json(
+                    post("/api/procurement/payments/" + payment2Id + "/approve"),
+                    Map.of("version", payment2.path("version").asInt())),
+                invoiceApprover));
+    JsonNode paid2 =
+        performOk(
+            authed(
+                json(
+                    post("/api/procurement/payments/" + payment2Id + "/pay"),
+                    Map.of("version", approvedPayment2.path("version").asInt())),
+                payer));
+    assertThat(paid2.path("fxGainLoss").decimalValue()).isEqualByComparingTo("-50");
+    assertThat(creditOf(payment2Id, fxGain)).isEqualByComparingTo("50");
+    assertThat(debitOf(payment2Id, idOf("gl_account", "2202")))
+        .isEqualByComparingTo("500");
+
+    JsonNode paidInvoice =
+        performOk(authed(get("/api/procurement/invoices/" + invoiceId), ap));
+    assertThat(paidInvoice.path("status").asText()).isEqualTo("PAID");
+    assertThat(paidInvoice.path("paidAmount").decimalValue()).isEqualByComparingTo("100");
+    JsonNode reconciliation =
+        performOk(
+            authed(
+                get("/api/finance/reports/ap-reconciliation")
+                    .param("companyId", String.valueOf(setup.companyId()))
+                    .param("asOf", today),
+                admin));
+    assertThat(reconciliation.path("invoicedTotal").decimalValue()).isEqualByComparingTo("1000");
+    assertThat(reconciliation.path("paidTotal").decimalValue()).isEqualByComparingTo("1000");
+    assertThat(reconciliation.path("subledgerBalance").decimalValue()).isEqualByComparingTo("0");
+    assertThat(reconciliation.path("glBalance").decimalValue()).isEqualByComparingTo("0");
+    assertThat(reconciliation.path("reconciled").asBoolean()).isTrue();
+
+    // 无生效汇率的外币发票被拒绝，且不落库
+    mockMvc
+        .perform(
+            authed(
+                json(
+                    post("/api/procurement/invoices"),
+                    Map.of(
+                        "poId", setup.poId(),
+                        "supplierInvoiceNo", "FX-INV-EUR",
+                        "invoiceDate", today,
+                        "currency", "EUR",
+                        "taxAmount", BigDecimal.ZERO,
+                        "lines", List.of(Map.of(
+                            "poLineId", setup.poLineId(),
+                            "qty", 10,
+                            "unitPrice", 10)))),
+                ap))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value(2277));
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM supplier_invoice WHERE supplier_invoice_no = 'FX-INV-EUR'",
+                Long.class))
+        .isZero();
+  }
+
+  @Test
+  @DisplayName("采购订单只允许公司本位币；本位币订单可收外币发票并按汇率折本位币匹配")
+  void purchaseOrderCurrencyIsPinnedToBaseCurrency() throws Exception {
+    String admin = login(ADMIN_USERNAME, ADMIN_PASSWORD);
+    long companyId = createCompany(admin, "FX-PO-CO");
+    long plantId = createPlant(admin, companyId, "FX-PO-PL");
+    long itemId = createItem(admin, "FX-PO-IT");
+    long supplierId = createSupplier(admin, "FX-PO-SUP");
+    String buyer = loginAs(admin, "fx-po-buyer", Role.MANAGER);
+
+    // 现状（V1060 起）：PO 币种被强制为公司本位币，外币订单不存在 ⇒ 匹配不需要“订单汇率”口径
+    mockMvc
+        .perform(
+            authed(
+                json(
+                    post("/api/procurement/purchase-orders"),
+                    Map.of(
+                        "companyId", companyId,
+                        "supplierId", supplierId,
+                        "plantId", plantId,
+                        "currency", "USD",
+                        "lines", List.of(
+                            Map.of("itemId", itemId, "qty", 10, "uom", "EA", "price", 10)))),
+                buyer))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value(2218));
+  }
+
+  private BigDecimal debitOf(long sourceId, long accountId) {
+    return jdbcTemplate.queryForObject(
+        "SELECT COALESCE(SUM(l.debit), 0) FROM finance_journal_line l"
+            + " JOIN finance_journal_entry e ON e.id = l.entry_id"
+            + " WHERE e.source_type = 'PAYMENT' AND e.source_id = ? AND l.account_id = ?",
+        BigDecimal.class,
+        sourceId,
+        accountId);
+  }
+
+  private BigDecimal creditOf(long sourceId, long accountId) {
+    return jdbcTemplate.queryForObject(
+        "SELECT COALESCE(SUM(l.credit), 0) FROM finance_journal_line l"
+            + " JOIN finance_journal_entry e ON e.id = l.entry_id"
+            + " WHERE e.source_type = 'PAYMENT' AND e.source_id = ? AND l.account_id = ?",
+        BigDecimal.class,
+        sourceId,
+        accountId);
+  }
+
   private long createCompany(String token, String code) throws Exception {
     performOk(
         authed(
@@ -510,12 +769,13 @@ class P2pInvoicePaymentApiIntegrationTest extends AbstractIntegrationTest {
   }
 
   private JsonNode performOk(AbstractMockHttpServletRequestBuilder<?> request) throws Exception {
-    MvcResult result =
-        mockMvc
-            .perform(request)
-            .andExpect(status().isOk())
-            .andExpect(jsonPath("$.code").value(0))
-            .andReturn();
-    return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("data");
+    MvcResult result = mockMvc.perform(request).andReturn();
+    String body = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+    JsonNode json = objectMapper.readTree(body);
+    if (result.getResponse().getStatus() != 200 || json.path("code").asInt() != 0) {
+      throw new AssertionError(
+          "期望成功，实际 HTTP " + result.getResponse().getStatus() + " body=" + body);
+    }
+    return json.path("data");
   }
 }

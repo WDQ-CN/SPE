@@ -17,6 +17,7 @@ public record WorkOrderView(
     BigDecimal qty,
     WorkOrderStatus status,
     BigDecimal materialCost,
+    BigDecimal laborCost,
     BigDecimal receivedQty,
     int version,
     LocalDateTime createdAt,
@@ -24,4 +25,5 @@ public record WorkOrderView(
     LocalDateTime completedAt,
     List<WorkOrderComponentView> components,
     List<ProductionIssueView> issues,
-    List<ProductionReceiptView> receipts) {}
+    List<ProductionReceiptView> receipts,
+    List<WorkOrderOperationView> operations) {}

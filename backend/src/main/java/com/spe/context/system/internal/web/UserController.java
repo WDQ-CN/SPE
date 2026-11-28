@@ -8,6 +8,7 @@ import com.spe.context.system.internal.user.UserSummary;
 import com.spe.context.system.internal.web.dto.ChangeStatusRequest;
 import com.spe.context.system.internal.web.dto.CreateUserRequest;
 import com.spe.context.system.internal.web.dto.ResetPasswordRequest;
+import com.spe.context.system.internal.web.dto.UpdateDataScopeRequest;
 import com.spe.context.system.internal.web.dto.UpdateUserRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -78,5 +79,19 @@ public class UserController {
       @PathVariable long id, @Valid @RequestBody ResetPasswordRequest request) {
     userService.resetPassword(id, request.newPassword());
     return Result.ok();
+  }
+
+  /** 数据范围授权（docs/erp/41 SEC-003）：ADMIN 恒为 ALL，非 ADMIN 按公司/工厂/仓库收敛。 */
+  @PutMapping("/{id}/data-scope")
+  public Result<UserSummary> updateDataScope(
+      @PathVariable long id, @Valid @RequestBody UpdateDataScopeRequest request) {
+    return Result.ok(
+        userService.updateDataScope(
+            id,
+            request.type(),
+            request.companyId(),
+            request.plantId(),
+            request.warehouseId(),
+            request.version()));
   }
 }

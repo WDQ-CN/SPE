@@ -5,7 +5,10 @@ import com.spe.common.period.Quarters;
 import com.spe.common.sql.SqlKeywords;
 import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,6 +35,7 @@ public class AnalyticsService {
   private static final List<String> GRADE_ORDER = List.of("A", "B", "C", "D");
 
   private final AnalyticsQueryMapper mapper;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional(readOnly = true)
   public List<AnalyticsViews.Period> periods() {
@@ -211,6 +215,137 @@ public class AnalyticsService {
               dimensions));
     }
     return new AnalyticsViews.Compare(year, quarter, result);
+  }
+
+  /**
+   * 供应商 scorecard（QMS-012）：绩效取当期生效总分；质量 = 检验合格率 - 未关闭 NCR 罚分；
+   * 交付 = 当期 PO 收货完成率。缺失维度不按 0 计，而是按可用权重归一，避免无检验/无采购被判低分。
+   */
+  @Transactional(readOnly = true)
+  public AnalyticsViews.Scorecards scorecards(
+      long companyId, int year, int quarter, long operatorId) {
+    if (!dataScopeFacade.scopeOf(operatorId).allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    LocalDate start = LocalDate.of(year, (quarter - 1) * 3 + 1, 1);
+    LocalDate end = start.plusMonths(3);
+    List<AnalyticsQueryMapper.RankingRow> rankings = mapper.findRanking(year, quarter, null, null);
+    Map<Long, AnalyticsQueryMapper.ScorecardInspectionRow> inspections =
+        mapper
+            .findScorecardInspections(companyId, start.atStartOfDay(), end.atStartOfDay())
+            .stream()
+            .collect(Collectors.toMap(AnalyticsQueryMapper.ScorecardInspectionRow::getSupplierId, Function.identity(), (l, r) -> r));
+    Map<Long, AnalyticsQueryMapper.ScorecardNcrRow> ncrs =
+        mapper.findScorecardNcrs(companyId, start.atStartOfDay(), end.atStartOfDay()).stream()
+            .collect(Collectors.toMap(AnalyticsQueryMapper.ScorecardNcrRow::getSupplierId, Function.identity(), (l, r) -> r));
+    Map<Long, AnalyticsQueryMapper.ScorecardDeliveryRow> deliveries =
+        mapper
+            .findScorecardDeliveries(companyId, start.atStartOfDay(), end.atStartOfDay())
+            .stream()
+            .collect(Collectors.toMap(AnalyticsQueryMapper.ScorecardDeliveryRow::getSupplierId, Function.identity(), (l, r) -> r));
+    List<AnalyticsViews.ScorecardRow> rows = new ArrayList<>();
+    for (AnalyticsQueryMapper.RankingRow ranking : rankings) {
+      BigDecimal performance = money(ranking.getTotalScore());
+      AnalyticsQueryMapper.ScorecardInspectionRow inspection = inspections.get(ranking.getSupplierId());
+      AnalyticsQueryMapper.ScorecardNcrRow ncr = ncrs.get(ranking.getSupplierId());
+      AnalyticsQueryMapper.ScorecardDeliveryRow delivery = deliveries.get(ranking.getSupplierId());
+      long inspectionCount = inspection == null ? 0 : inspection.getInspections();
+      long ncrCount = ncr == null ? 0 : ncr.getNcrTotal();
+      long openNcr = ncr == null ? 0 : ncr.getNcrOpen();
+      BigDecimal passRate =
+          inspectionCount == 0
+              ? null
+              : BigDecimal.valueOf(inspection.getPassed())
+                  .multiply(BigDecimal.valueOf(100))
+                  .divide(BigDecimal.valueOf(inspectionCount), 2, RoundingMode.HALF_UP);
+      BigDecimal quality = null;
+      if (passRate != null) {
+        BigDecimal penalty = BigDecimal.valueOf(Math.min(openNcr * 5, 30));
+        quality = passRate.subtract(penalty).max(BigDecimal.ZERO);
+      } else if (ncrCount > 0) {
+        quality = BigDecimal.valueOf(100 - Math.min(openNcr * 10, 100)).max(BigDecimal.ZERO);
+      }
+      long poCount = delivery == null ? 0 : delivery.getPoTotal();
+      BigDecimal deliveryRate =
+          poCount == 0
+              ? null
+              : BigDecimal.valueOf(delivery.getPoCompleted())
+                  .multiply(BigDecimal.valueOf(100))
+                  .divide(BigDecimal.valueOf(poCount), 2, RoundingMode.HALF_UP);
+      BigDecimal composite = composite(performance, quality, deliveryRate);
+      rows.add(
+          new AnalyticsViews.ScorecardRow(
+              ranking.getSupplierId(),
+              ranking.getCode(),
+              ranking.getName(),
+              ranking.getCategory(),
+              performance,
+              ranking.getTotalGrade(),
+              quality,
+              inspectionCount,
+              passRate,
+              ncrCount,
+              openNcr,
+              deliveryRate,
+              poCount,
+              deliveryRate,
+              composite,
+              risk(composite)));
+    }
+    rows.sort(
+        (left, right) -> {
+          BigDecimal a = left.compositeScore();
+          BigDecimal b = right.compositeScore();
+          if (a == null && b == null) {
+            return left.supplierCode().compareTo(right.supplierCode());
+          }
+          if (a == null) {
+            return 1;
+          }
+          if (b == null) {
+            return -1;
+          }
+          int cmp = b.compareTo(a);
+          return cmp != 0 ? cmp : left.supplierCode().compareTo(right.supplierCode());
+        });
+    return new AnalyticsViews.Scorecards(year, quarter, companyId, rows);
+  }
+
+  private static BigDecimal composite(BigDecimal performance, BigDecimal quality, BigDecimal delivery) {
+    BigDecimal weighted = BigDecimal.ZERO;
+    BigDecimal weights = BigDecimal.ZERO;
+    if (performance != null) {
+      weighted = weighted.add(performance.multiply(new BigDecimal("0.5")));
+      weights = weights.add(new BigDecimal("0.5"));
+    }
+    if (quality != null) {
+      weighted = weighted.add(quality.multiply(new BigDecimal("0.3")));
+      weights = weights.add(new BigDecimal("0.3"));
+    }
+    if (delivery != null) {
+      weighted = weighted.add(delivery.multiply(new BigDecimal("0.2")));
+      weights = weights.add(new BigDecimal("0.2"));
+    }
+    return weights.signum() == 0
+        ? null
+        : weighted.divide(weights, 2, RoundingMode.HALF_UP);
+  }
+
+  private static String risk(BigDecimal composite) {
+    if (composite == null) {
+      return "UNKNOWN";
+    }
+    if (composite.compareTo(new BigDecimal("60")) < 0) {
+      return "HIGH";
+    }
+    if (composite.compareTo(new BigDecimal("75")) < 0) {
+      return "MEDIUM";
+    }
+    return "LOW";
+  }
+
+  private static BigDecimal money(BigDecimal value) {
+    return value == null ? null : value.setScale(2, RoundingMode.HALF_UP);
   }
 
   private static String normalizeGrade(String grade) {

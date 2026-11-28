@@ -8,6 +8,7 @@ import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditDetails;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScopeType;
 import com.spe.context.system.api.Department;
 import com.spe.context.system.api.Role;
 import com.spe.context.system.api.UserStatus;
@@ -55,7 +56,7 @@ public class UserService {
   private static final int OPTION_LIMIT = 200;
 
   /**
-   * 可选人员（02 §4 / 03 §38 的 P0-1）：在职、按 id 升序、只出目录面字段。
+   * 可选人员（02 §4 / 03 §38 的 P0-1）：在职、按 id 降序（新账号优先可见）、只出目录面字段。
    *
    * <p>角色白名单在**这里**校验，不靠"前端只会传对的值"：`roles` 决定的是"谁能看到谁"，
    * 不能由 query 任意扩大。非法取值 → 2001 + 固定文案（不外泄枚举/内部形状，P2-14 同一条口径）。
@@ -82,7 +83,8 @@ public class UserService {
     return rows.stream().map(UserOption::of).toList();
   }
 
-  /** 新增用户：账号唯一校验走 2xxx，DB 唯一键是最后防线（06 §4）。 */  @Transactional
+  /** 新增用户：账号唯一校验走 2xxx，DB 唯一键是最后防线（06 §4）。 */
+  @Transactional
   public UserSummary create(
       String username, String rawPassword, String name, Role role, Department department) {
     PasswordPolicy.validateOrThrow(rawPassword);
@@ -150,7 +152,93 @@ public class UserService {
     // 「编辑后 version 自增」另有集成测试断言，SQL 若改动会先在那里变红。
     // 编辑是 P1 里唯一「写后再读」的路径，去掉它省一次主键查询（压测基线见 03 §18）。
     return new UserSummary(
-        current.getId(), current.getUsername(), name, role, department, current.getStatus(), version + 1);
+        current.getId(),
+        current.getUsername(),
+        name,
+        role,
+        department,
+        current.getDataScope() == null ? DataScopeType.ALL : current.getDataScope(),
+        current.getDataCompanyId(),
+        current.getDataPlantId(),
+        current.getDataWarehouseId(),
+        current.getStatus(),
+        version + 1);
+  }
+
+  /**
+   * 数据范围授权（docs/erp/41 SEC-003）。
+   *
+   * <p>ADMIN 恒为 ALL；组合必须自洽：ALL 不带 ID、COMPANY 只带公司、PLANT 带公司+工厂、
+   * WAREHOUSE 带公司+工厂+仓库。写侧带 version 守卫，避免覆盖并发档案修改。
+   */
+  @Transactional
+  public UserSummary updateDataScope(
+      long id,
+      DataScopeType type,
+      Long companyId,
+      Long plantId,
+      Long warehouseId,
+      int version) {
+    SysUser current =
+        sysUserMapper
+            .findById(id)
+            .orElseThrow(() -> new BizException(ErrorCode.USER_NOT_FOUND));
+    if (current.getVersion() != version) {
+      throw new BizException(ErrorCode.CONCURRENT_CONFLICT);
+    }
+    if (current.getRole() == Role.ADMIN) {
+      throw new BizException(ErrorCode.BAD_REQUEST, "管理员的数据范围固定为全部");
+    }
+    if (type == null) {
+      throw new BizException(ErrorCode.BAD_REQUEST, "数据范围类型不能为空");
+    }
+    switch (type) {
+      case ALL -> {
+        if (companyId != null || plantId != null || warehouseId != null) {
+          throw new BizException(ErrorCode.BAD_REQUEST, "全部范围不能携带公司/工厂/仓库");
+        }
+      }
+      case COMPANY -> {
+        if (companyId == null || plantId != null || warehouseId != null) {
+          throw new BizException(ErrorCode.BAD_REQUEST, "公司范围只允许指定公司");
+        }
+      }
+      case PLANT -> {
+        if (companyId == null || plantId == null || warehouseId != null) {
+          throw new BizException(ErrorCode.BAD_REQUEST, "工厂范围必须指定公司与工厂");
+        }
+      }
+      case WAREHOUSE -> {
+        if (companyId == null || plantId == null || warehouseId == null) {
+          throw new BizException(ErrorCode.BAD_REQUEST, "仓库范围必须指定公司、工厂与仓库");
+        }
+      }
+    }
+    if (sysUserMapper.updateDataScope(
+            id, type.name(), companyId, plantId, warehouseId, version)
+        == 0) {
+      throw new BizException(ErrorCode.CONCURRENT_CONFLICT);
+    }
+    Map<String, Object> detail = new LinkedHashMap<>();
+    AuditDetails.putIfChanged(detail, "dataScope", current.getDataScope(), type);
+    AuditDetails.putIfChanged(detail, "dataCompanyId", current.getDataCompanyId(), companyId);
+    AuditDetails.putIfChanged(detail, "dataPlantId", current.getDataPlantId(), plantId);
+    AuditDetails.putIfChanged(
+        detail, "dataWarehouseId", current.getDataWarehouseId(), warehouseId);
+    auditFacade.record(AuditAction.USER_DATA_SCOPE_UPDATE, AuditTargetType.USER, id, detail);
+    log.info("更新用户数据范围 id={}，范围 {}，改动 {}", id, type, detail.keySet());
+    return new UserSummary(
+        current.getId(),
+        current.getUsername(),
+        current.getName(),
+        current.getRole(),
+        current.getDepartment(),
+        type,
+        companyId,
+        plantId,
+        warehouseId,
+        current.getStatus(),
+        version + 1);
   }
 
   /**

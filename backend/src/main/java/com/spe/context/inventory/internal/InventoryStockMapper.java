@@ -189,6 +189,32 @@ public interface InventoryStockMapper extends BaseMapper<InventoryStock> {
 
   @Select(
       """
+      SELECT COALESCE(SUM(qty_on_hand - qty_reserved - qty_frozen), 0) FROM inventory_stock
+      WHERE company_id = #{companyId} AND plant_id = #{plantId} AND item_id = #{itemId}
+      """)
+  BigDecimal sumAvailableByPlantAndItem(
+      @Param("companyId") long companyId,
+      @Param("plantId") long plantId,
+      @Param("itemId") long itemId);
+
+  @Select(
+      """
+      <script>
+      SELECT item_id AS itemId,
+             COALESCE(SUM(qty_on_hand - qty_reserved - qty_frozen), 0) AS availableQty
+      FROM inventory_stock
+      WHERE company_id = #{companyId}
+        AND item_id IN
+        <foreach collection="itemIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+      GROUP BY item_id
+      </script>
+      """)
+  java.util.List<ItemAvailableQty> sumAvailableByCompanyItems(
+      @Param("companyId") long companyId,
+      @Param("itemIds") java.util.Collection<Long> itemIds);
+
+  @Select(
+      """
       SELECT id, company_id, plant_id, warehouse_id, item_id, lot_id, location_id, qty_on_hand,
              qty_reserved, qty_frozen, total_value, avg_unit_cost, version
       FROM inventory_stock
@@ -243,6 +269,20 @@ public interface InventoryStockMapper extends BaseMapper<InventoryStock> {
       @Param("itemId") Long itemId,
       @Param("lotId") Long lotId,
       @Param("locationId") Long locationId);
+
+  @Select(
+      "SELECT id, company_id, plant_id, warehouse_id, item_id, lot_id, location_id, qty_on_hand,"
+          + " qty_reserved, qty_frozen, total_value, avg_unit_cost, version"
+          + " FROM inventory_stock WHERE company_id = #{companyId} AND item_id = #{itemId}"
+          + " AND lot_id = #{lotId} AND qty_on_hand > 0 ORDER BY warehouse_id, location_id")
+  List<InventoryStock> findByItemAndLot(
+      @Param("companyId") long companyId,
+      @Param("itemId") long itemId,
+      @Param("lotId") long lotId);
+
+  @Select(
+      "SELECT COUNT(*) FROM inventory_stock WHERE company_id = #{companyId} AND lot_id = #{lotId}")
+  long countByCompanyAndLot(@Param("companyId") long companyId, @Param("lotId") long lotId);
 
   /** 冲销/退货：非负守卫；0 行表示库存不足或记录不存在。 */
   @Update(

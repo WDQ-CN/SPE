@@ -71,6 +71,22 @@ public interface AccountMappingMapper extends BaseMapper<AccountMapping> {
       @Param("date") LocalDate date);
 
   @Select(
+      """
+      SELECT id, company_id, event_type, dimension, debit_account_id, credit_account_id,
+             tax_account_id, valid_from, status, version
+      FROM account_mapping
+      WHERE company_id = #{companyId} AND event_type = #{eventType} AND status = 'ACTIVE'
+        AND dimension = #{dimension} AND valid_from <= #{date}
+      ORDER BY valid_from DESC, id DESC
+      LIMIT 1
+      """)
+  Optional<AccountMapping> findEffectiveByDimension(
+      @Param("companyId") long companyId,
+      @Param("eventType") String eventType,
+      @Param("dimension") String dimension,
+      @Param("date") LocalDate date);
+
+  @Select(
       "SELECT COUNT(*) FROM account_mapping WHERE company_id = #{companyId}"
           + " AND event_type = #{eventType} AND dimension = #{dimension} AND valid_from = #{validFrom}")
   long countByKey(

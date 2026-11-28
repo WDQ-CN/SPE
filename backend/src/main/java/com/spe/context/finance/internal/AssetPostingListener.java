@@ -2,6 +2,7 @@ package com.spe.context.finance.internal;
 
 import com.spe.context.asset.api.events.AssetCapitalizedEvent;
 import com.spe.context.asset.api.events.AssetDepreciatedEvent;
+import com.spe.context.asset.api.events.AssetDisposedEvent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -21,5 +22,10 @@ public class AssetPostingListener {
   @EventListener
   public void onDepreciated(AssetDepreciatedEvent event) {
     postingService.postAssetDepreciation(event);
+  }
+
+  @EventListener
+  public void onDisposed(AssetDisposedEvent event) {
+    postingService.postAssetDisposal(event);
   }
 }

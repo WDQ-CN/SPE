@@ -183,11 +183,10 @@ public class AuctionBidService {
         auctionId,
         detail);
     log.info(
-        "门户竞价出价：auction={} lot={} supplier={} amount={}",
+        "门户竞价出价：auction={} lot={} supplier={}",
         auctionId,
         lotId,
-        principal.supplierId(),
-        amount);
+        principal.supplierId());
     return result(bid, event, lot, now, extended, extensionCount);
   }
 

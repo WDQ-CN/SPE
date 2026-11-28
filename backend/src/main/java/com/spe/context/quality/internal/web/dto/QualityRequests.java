@@ -68,6 +68,9 @@ public final class QualityRequests {
       @NotBlank(message = "处置方式不能为空") @Size(max = 24) String disposition,
       @NotBlank(message = "处置原因不能为空") @Size(max = 255) String reason) {}
 
+  public record RejectNcrDisposition(
+      @NotBlank(message = "驳回原因不能为空") @Size(max = 255) String reason) {}
+
   public record CreateCapa(
       @NotNull(message = "NCR 不能为空") Long ncrId,
       @Size(max = 500) String rootCause,
@@ -81,4 +84,7 @@ public final class QualityRequests {
       @NotBlank(message = "证书编号不能为空") @Size(max = 64) String certNo,
       @NotNull(message = "生效日不能为空") LocalDate validFrom,
       @NotNull(message = "失效日不能为空") LocalDate validTo) {}
+
+  public record RevokeCertificate(
+      @NotBlank(message = "吊销原因不能为空") @Size(max = 200) String reason) {}
 }

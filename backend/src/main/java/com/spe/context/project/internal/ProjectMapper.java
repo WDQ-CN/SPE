@@ -15,9 +15,9 @@ import org.apache.ibatis.annotations.Update;
 public interface ProjectMapper extends BaseMapper<Project> {
 
   String COLUMNS =
-      "id, project_no, company_id, customer_id, name, currency, budget_amount,"
-          + " default_labor_rate, status, start_date, end_date, manager_id, created_by,"
-          + " created_at, approved_by, approved_at, closed_at, version";
+      "id, project_no, company_id, customer_id, name, currency, budget_amount, contract_amount,"
+          + " revenue_recognized, default_labor_rate, status, start_date, end_date, manager_id,"
+          + " created_by, created_at, approved_by, approved_at, closed_at, version";
 
   String SEARCH_CONDITION =
       """
@@ -65,6 +65,16 @@ public interface ProjectMapper extends BaseMapper<Project> {
   int markClosed(@Param("id") long id, @Param("now") LocalDateTime now);
 
   @Update(
-      "UPDATE project SET budget_amount = #{budget}, version = version + 1 WHERE id = #{id}")
+      "UPDATE project SET budget_amount = #{budget}, version = version + 1"
+          + " WHERE id = #{id} AND status <> 'CLOSED'")
   int updateBudget(@Param("id") long id, @Param("budget") BigDecimal budget);
+
+  @Update(
+      """
+      UPDATE project
+      SET revenue_recognized = revenue_recognized + #{amount}, version = version + 1
+      WHERE id = #{id} AND status = 'ACTIVE'
+        AND revenue_recognized + #{amount} <= contract_amount
+      """)
+  int increaseRevenueRecognized(@Param("id") long id, @Param("amount") BigDecimal amount);
 }

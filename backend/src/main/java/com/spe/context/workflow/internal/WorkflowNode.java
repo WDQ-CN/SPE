@@ -17,4 +17,6 @@ public class WorkflowNode {
   private Integer seqNo;
   private String name;
   private String approverRole;
+  private Integer slaMinutes;
+  private String escalationRole;
 }

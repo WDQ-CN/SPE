@@ -13,8 +13,12 @@ final class AssetSupport {
   private AssetSupport() {}
 
   static String assetNo() {
+    return docNo("FA");
+  }
+
+  static String docNo(String prefix) {
     String random =
         UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase(Locale.ROOT);
-    return "FA-" + LocalDate.now().format(DOC_DATE) + "-" + random;
+    return prefix + "-" + LocalDate.now().format(DOC_DATE) + "-" + random;
   }
 }

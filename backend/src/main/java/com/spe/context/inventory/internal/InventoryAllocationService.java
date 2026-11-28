@@ -4,9 +4,14 @@ import com.spe.common.page.PageQuery;
 import com.spe.common.page.PageResult;
 import com.spe.common.web.BizException;
 import com.spe.common.web.ErrorCode;
+import com.spe.context.masterdata.api.MasterDataQueryFacade;
+import com.spe.context.masterdata.api.PlantBrief;
+import com.spe.context.masterdata.api.WarehouseBrief;
 import com.spe.context.system.api.AuditAction;
 import com.spe.context.system.api.AuditFacade;
 import com.spe.context.system.api.AuditTargetType;
+import com.spe.context.system.api.DataScope;
+import com.spe.context.system.api.DataScopeFacade;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -26,6 +31,8 @@ public class InventoryAllocationService {
   private final InventoryStockMapper stockMapper;
   private final InventorySerialMapper serialMapper;
   private final AuditFacade auditFacade;
+  private final MasterDataQueryFacade masterDataQueryFacade;
+  private final DataScopeFacade dataScopeFacade;
 
   @Transactional
   public InventoryReservation reserve(
@@ -41,6 +48,7 @@ public class InventoryAllocationService {
       Long sourceLineId,
       LocalDateTime expiresAt) {
     BigDecimal normalizedQty = requirePositive(qty, "预留数量必须大于 0");
+    ensureWarehouse(companyId, warehouseId);
     long resolvedLocation = locationId == null ? 0L : locationId;
     long resolvedLot = lotId == null ? 0L : lotId;
     long resolvedSerial = serialId == null ? 0L : serialId;
@@ -98,6 +106,7 @@ public class InventoryAllocationService {
   @Transactional
   public InventoryReservation releaseReservation(long id) {
     InventoryReservation reservation = requireReservation(id);
+    ensureWarehouse(reservation.getCompanyId(), reservation.getWarehouseId());
     if (reservationMapper.close(id, InventoryReservationStatus.RELEASED) == 0) {
       throw new BizException(ErrorCode.BAD_REQUEST, "预留不是 ACTIVE 状态");
     }
@@ -113,6 +122,7 @@ public class InventoryAllocationService {
   @Transactional
   public InventoryReservation consumeReservation(long id) {
     InventoryReservation reservation = requireReservation(id);
+    ensureWarehouse(reservation.getCompanyId(), reservation.getWarehouseId());
     if (reservationMapper.close(id, InventoryReservationStatus.CONSUMED) == 0) {
       throw new BizException(ErrorCode.BAD_REQUEST, "预留不是 ACTIVE 状态");
     }
@@ -128,6 +138,9 @@ public class InventoryAllocationService {
   /** 到期释放；由调用方触发（E2 不引入调度器）。 */
   @Transactional
   public int expireReservations() {
+    if (!dataScopeFacade.scopeOf(InventorySupport.currentOperatorId()).isAll()) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
     int expired = 0;
     for (InventoryReservation reservation : reservationMapper.findExpired(LocalDateTime.now())) {
       if (reservationMapper.close(reservation.getId(), InventoryReservationStatus.EXPIRED) > 0) {
@@ -150,6 +163,7 @@ public class InventoryAllocationService {
       String reason,
       String sourceType,
       long sourceId) {
+    ensureWarehouse(companyId, warehouseId);
     BigDecimal normalizedQty = requirePositive(qty, "冻结数量必须大于 0");
     if (reason == null || reason.isBlank()) {
       throw new BizException(ErrorCode.BAD_REQUEST, "冻结原因不能为空");
@@ -195,7 +209,28 @@ public class InventoryAllocationService {
   }
 
   @Transactional
+  public int releaseFreezesBySource(String sourceType, long sourceId) {
+    int released = 0;
+    for (InventoryFreeze freeze :
+        freezeMapper.findActiveBySource(sourceType.trim().toUpperCase(), sourceId)) {
+      releaseFreezeInternal(freeze.getId());
+      released++;
+    }
+    return released;
+  }
+
+  @Transactional
   public InventoryFreeze releaseFreeze(long id) {
+    InventoryFreeze freeze =
+        freezeMapper
+            .findById(id)
+            .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "冻结记录不存在"));
+    ensureWarehouse(freeze.getCompanyId(), freeze.getWarehouseId());
+    return releaseFreezeInternal(id);
+  }
+
+  /** 内部释放（质量/召回/发货）：调用方已在自身业务范围内校验。 */
+  private InventoryFreeze releaseFreezeInternal(long id) {
     InventoryFreeze freeze =
         freezeMapper
             .findById(id)
@@ -223,24 +258,50 @@ public class InventoryAllocationService {
 
   @Transactional(readOnly = true)
   public PageResult<InventoryReservation> pageReservations(
-      int page, int size, Long warehouseId, Long itemId, String status) {
+      int page, int size, Long companyId, Long warehouseId, Long itemId, String status) {
+    DataScope scope = dataScopeFacade.scopeOf(InventorySupport.currentOperatorId());
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long scopedWarehouse = scope.enforceWarehouse();
+    if (scopedWarehouse != null
+        && warehouseId != null
+        && !scopedWarehouse.equals(warehouseId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectiveWarehouse = scopedWarehouse != null ? scopedWarehouse : warehouseId;
     PageQuery query = PageQuery.of(page, size);
     InventoryReservationStatus parsed = parseReservationStatus(status);
     return PageResult.of(
-        reservationMapper.findPage(warehouseId, itemId, parsed, query.offset(), query.size()),
-        reservationMapper.countBy(warehouseId, itemId, parsed),
+        reservationMapper.findPage(
+            effectiveCompany, effectiveWarehouse, itemId, parsed, query.offset(), query.size()),
+        reservationMapper.countBy(effectiveCompany, effectiveWarehouse, itemId, parsed),
         query.page(),
         query.size());
   }
 
   @Transactional(readOnly = true)
   public PageResult<InventoryFreeze> pageFreezes(
-      int page, int size, Long warehouseId, Long itemId, String status) {
+      int page, int size, Long companyId, Long warehouseId, Long itemId, String status) {
+    DataScope scope = dataScopeFacade.scopeOf(InventorySupport.currentOperatorId());
+    if (!scope.isAll() && companyId != null && !scope.allowsCompany(companyId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long scopedWarehouse = scope.enforceWarehouse();
+    if (scopedWarehouse != null
+        && warehouseId != null
+        && !scopedWarehouse.equals(warehouseId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
+    }
+    Long effectiveCompany = scope.enforceCompany(companyId);
+    Long effectiveWarehouse = scopedWarehouse != null ? scopedWarehouse : warehouseId;
     PageQuery query = PageQuery.of(page, size);
     InventoryFreezeStatus parsed = parseFreezeStatus(status);
     return PageResult.of(
-        freezeMapper.findPage(warehouseId, itemId, parsed, query.offset(), query.size()),
-        freezeMapper.countBy(warehouseId, itemId, parsed),
+        freezeMapper.findPage(
+            effectiveCompany, effectiveWarehouse, itemId, parsed, query.offset(), query.size()),
+        freezeMapper.countBy(effectiveCompany, effectiveWarehouse, itemId, parsed),
         query.page(),
         query.size());
   }
@@ -255,6 +316,24 @@ public class InventoryAllocationService {
             reservation.getQty())
         == 0) {
       throw new BizException(ErrorCode.CONCURRENT_CONFLICT);
+    }
+  }
+
+  private void ensureWarehouse(long companyId, long warehouseId) {
+    DataScope scope = dataScopeFacade.scopeOf(InventorySupport.currentOperatorId());
+    if (scope.isAll()) {
+      return;
+    }
+    WarehouseBrief warehouse =
+        masterDataQueryFacade
+            .findWarehouse(warehouseId)
+            .orElseThrow(() -> new BizException(ErrorCode.WAREHOUSE_NOT_FOUND));
+    PlantBrief plant =
+        masterDataQueryFacade
+            .findPlant(warehouse.plantId())
+            .orElseThrow(() -> new BizException(ErrorCode.PLANT_NOT_FOUND));
+    if (!scope.allowsWarehouse(companyId, plant.id(), warehouseId)) {
+      throw new BizException(ErrorCode.DATA_SCOPE_DENIED);
     }
   }
 
