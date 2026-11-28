@@ -8,6 +8,7 @@ import {
   closeNcr,
   createCapa,
   createNcr,
+  approveNcrDisposition,
   disposeNcr,
   getInspectionOrder,
   getInspectionPlan,
@@ -18,6 +19,7 @@ import {
   listNcrs,
   listSuppliers,
   recordInspectionResults,
+  rejectNcrDisposition,
   verifyCapa,
   type CapaRow,
   type CompanyOption,
@@ -38,11 +40,25 @@ import {
 } from '@/features/erp/format'
 import CertificatePanel from '@/features/erp/components/CertificatePanel.vue'
 import InspectionPlanPanel from '@/features/erp/components/InspectionPlanPanel.vue'
+import QualityDocumentPanel from '@/features/erp/components/QualityDocumentPanel.vue'
+import QualityCostPanel from '@/features/erp/components/QualityCostPanel.vue'
+import QualityRecallPanel from '@/features/erp/components/QualityRecallPanel.vue'
+import SupplierAuditPanel from '@/features/erp/components/SupplierAuditPanel.vue'
 import { usePagedList } from '@/shared/composables/usePagedList'
 import { useSubmit } from '@/shared/composables/useSubmit'
 import type { SupplierSummary } from '@/shared/types/dto'
 
-const activeTab = ref<'plan' | 'certificate' | 'inspection' | 'ncr' | 'capa'>('inspection')
+const activeTab = ref<
+  | 'plan'
+  | 'certificate'
+  | 'document'
+  | 'audit'
+  | 'cost'
+  | 'recall'
+  | 'inspection'
+  | 'ncr'
+  | 'capa'
+>('inspection')
 
 const companies = ref<CompanyOption[]>([])
 const items = ref<ItemOption[]>([])
@@ -114,6 +130,11 @@ const inspectionStatusOptions = Object.entries(INSPECTION_STATUS_LABEL)
 const ncrStatusOptions = Object.entries(NCR_STATUS_LABEL)
 const capaStatusOptions = Object.entries(CAPA_STATUS_LABEL)
 const dispositionOptions = Object.entries(NCR_DISPOSITION_LABEL)
+const inspectionSourceLabel: Record<string, string> = {
+  GOODS_RECEIPT: '收货',
+  WORK_ORDER: '工单',
+  MANUAL: '手工',
+}
 
 async function loadOptions(): Promise<void> {
   try {
@@ -314,8 +335,40 @@ async function submitDispose(): Promise<void> {
   })
   if (ok) {
     disposeVisible.value = false
-    ElMessage.success('NCR 已处置')
+    ElMessage.success('NCR 处置已提交审批')
     await loadNcrs()
+  }
+}
+
+async function approveNcrRow(row: NcrRow): Promise<void> {
+  const confirmed = await ElMessageBox.confirm(
+    `确定通过 NCR「${row.ncrNo}」的处置方案吗？`,
+    '处置审批',
+    { type: 'warning' },
+  ).catch(() => false)
+  if (confirmed === false) {
+    return
+  }
+  try {
+    await approveNcrDisposition(row.id)
+    ElMessage.success('处置已审批')
+    await loadNcrs()
+  } catch {
+    // http 拦截器已提示
+  }
+}
+
+async function rejectNcrRow(row: NcrRow): Promise<void> {
+  try {
+    const { value } = await ElMessageBox.prompt('请输入驳回原因', '驳回处置', {
+      inputType: 'textarea',
+      inputValidator: (input) => (input?.trim() ? true : '驳回原因不能为空'),
+    })
+    await rejectNcrDisposition(row.id, value.trim())
+    ElMessage.success('处置已驳回')
+    await loadNcrs()
+  } catch {
+    // 取消或接口错误
   }
 }
 
@@ -475,6 +528,53 @@ async function closeCapaRow(row: CapaRow): Promise<void> {
       />
     </el-tab-pane>
     <el-tab-pane
+      label="CoA/CoC"
+      name="document"
+      lazy
+    >
+      <QualityDocumentPanel
+        :companies="companies"
+        :items="items"
+        :suppliers="suppliers"
+        :company-id="companyId"
+      />
+    </el-tab-pane>
+    <el-tab-pane
+      label="供应商审核"
+      name="audit"
+      lazy
+    >
+      <SupplierAuditPanel
+        :companies="companies"
+        :suppliers="suppliers"
+        :company-id="companyId"
+      />
+    </el-tab-pane>
+    <el-tab-pane
+      label="质量成本"
+      name="cost"
+      lazy
+    >
+      <QualityCostPanel
+        :companies="companies"
+        :items="items"
+        :suppliers="suppliers"
+        :company-id="companyId"
+      />
+    </el-tab-pane>
+    <el-tab-pane
+      label="召回"
+      name="recall"
+      lazy
+    >
+      <QualityRecallPanel
+        :companies="companies"
+        :items="items"
+        :suppliers="suppliers"
+        :company-id="companyId"
+      />
+    </el-tab-pane>
+    <el-tab-pane
       label="检验单"
       name="inspection"
     >
@@ -500,7 +600,7 @@ async function closeCapaRow(row: CapaRow): Promise<void> {
         >
           查询
         </el-button>
-        <span class="list-toolbar__note">检验不合格将自动生成 NCR</span>
+        <span class="list-toolbar__note">收货按有效 IQC 计划自动建单并冻结待检库存；不合格自动生成 NCR</span>
       </div>
 
       <el-alert
@@ -522,6 +622,18 @@ async function closeCapaRow(row: CapaRow): Promise<void> {
         >
           <template #default="{ row }">
             <span class="mono">{{ (row as InspectionOrderRow).orderNo }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="来源"
+          width="120"
+        >
+          <template #default="{ row }">
+            {{ inspectionSourceLabel[(row as InspectionOrderRow).sourceType || ''] ?? '手工' }}
+            <span
+              v-if="(row as InspectionOrderRow).sourceId"
+              class="mono"
+            >#{{ (row as InspectionOrderRow).sourceId }}</span>
           </template>
         </el-table-column>
         <el-table-column
@@ -690,7 +802,7 @@ async function closeCapaRow(row: CapaRow): Promise<void> {
         </el-table-column>
         <el-table-column
           label="操作"
-          width="210"
+          width="260"
           align="right"
         >
           <template #default="{ row }">
@@ -700,6 +812,22 @@ async function closeCapaRow(row: CapaRow): Promise<void> {
               @click="openDispose(row as NcrRow)"
             >
               处置
+            </el-button>
+            <el-button
+              v-if="(row as NcrRow).status === 'PENDING_APPROVAL'"
+              link
+              type="primary"
+              @click="approveNcrRow(row as NcrRow)"
+            >
+              通过
+            </el-button>
+            <el-button
+              v-if="(row as NcrRow).status === 'PENDING_APPROVAL'"
+              link
+              type="danger"
+              @click="rejectNcrRow(row as NcrRow)"
+            >
+              驳回
             </el-button>
             <el-button
               v-if="(row as NcrRow).status === 'DISPOSITIONED'"

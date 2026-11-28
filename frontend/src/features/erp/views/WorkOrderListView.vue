@@ -8,6 +8,7 @@ import {
   closeWorkOrder,
   createWorkOrder,
   getWorkOrder,
+  getWorkOrderCost,
   issueWorkOrder,
   listBoms,
   listCompanies,
@@ -17,15 +18,19 @@ import {
   listWorkOrders,
   receiptWorkOrder,
   releaseWorkOrder,
+  reportWorkOrderOperation,
   type BomOption,
   type CompanyOption,
   type ItemOption,
   type PlantOption,
   type WarehouseOption,
+  type WorkOrderCost,
   type WorkOrderDetail,
+  type WorkOrderOperation,
   type WorkOrderRow,
 } from '@/features/erp/api'
 import {
+  OPERATION_STATUS_LABEL,
   WORK_ORDER_STATUS_LABEL,
   formatAmount,
   formatDateTime,
@@ -191,14 +196,17 @@ async function submitCreate(): Promise<void> {
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<WorkOrderDetail | null>(null)
+const cost = ref<WorkOrderCost | null>(null)
 
 async function openDetail(id: number): Promise<void> {
   detailLoading.value = true
   detailVisible.value = true
   try {
     detail.value = await getWorkOrder(id)
+    cost.value = await getWorkOrderCost(id).catch(() => null)
   } catch {
     detail.value = null
+    cost.value = null
   } finally {
     detailLoading.value = false
   }
@@ -283,7 +291,78 @@ async function submitReceipt(): Promise<void> {
 async function afterAction(id: number): Promise<void> {
   await load()
   if (detail.value?.id === id) {
-    detail.value = await getWorkOrder(id)
+    detail.value = await getWorkOrder(id).catch(() => null)
+    cost.value = await getWorkOrderCost(id).catch(() => null)
+  }
+}
+
+// ---- 工序报工 ----
+
+const reportVisible = ref(false)
+const reportSaving = ref(false)
+const reportError = ref('')
+const reportForm = reactive<{
+  workOrderId: number
+  operationId: number
+  operationName: string
+  remaining: number
+  qtyGood: number
+  qtyScrap: number
+  minutes: number
+}>({
+  workOrderId: 0,
+  operationId: 0,
+  operationName: '',
+  remaining: 0,
+  qtyGood: 0,
+  qtyScrap: 0,
+  minutes: 0,
+})
+
+function openReport(order: WorkOrderDetail, operation: WorkOrderOperation): void {
+  reportForm.workOrderId = order.id
+  reportForm.operationId = operation.id
+  reportForm.operationName = `#${operation.opNo} ${operation.name}`
+  reportForm.remaining = Math.max(
+    Number(operation.plannedQty) - Number(operation.completedQty) - Number(operation.scrapQty),
+    0,
+  )
+  reportForm.qtyGood = reportForm.remaining
+  reportForm.qtyScrap = 0
+  reportForm.minutes = 0
+  reportError.value = ''
+  reportVisible.value = true
+}
+
+async function submitReport(): Promise<void> {
+  if (reportForm.qtyGood < 0 || reportForm.qtyScrap < 0 || reportForm.minutes < 0) {
+    reportError.value = '数量与工时不能为负'
+    return
+  }
+  if (reportForm.qtyGood + reportForm.qtyScrap <= 0) {
+    reportError.value = '合格与报废数量之和必须大于 0'
+    return
+  }
+  if (reportForm.qtyGood + reportForm.qtyScrap > reportForm.remaining) {
+    reportError.value = `本工序剩余 ${formatQty(reportForm.remaining)}，不能超报`
+    return
+  }
+  reportSaving.value = true
+  reportError.value = ''
+  const workOrderId = reportForm.workOrderId
+  try {
+    detail.value = await reportWorkOrderOperation(workOrderId, reportForm.operationId, {
+      qtyGood: reportForm.qtyGood,
+      qtyScrap: reportForm.qtyScrap,
+      minutes: reportForm.minutes,
+    })
+    reportVisible.value = false
+    ElMessage.success('报工已登记')
+    await load()
+  } catch (caught) {
+    reportError.value = caught instanceof Error ? caught.message : '报工失败'
+  } finally {
+    reportSaving.value = false
   }
 }
 
@@ -391,6 +470,12 @@ async function submitIssue(): Promise<void> {
     :description="`共 ${total} 张工单 · 下达后领料，完工入库并结转材料成本`"
   >
     <template #actions>
+      <el-button @click="router.push('/manufacturing/routings')">
+        工艺路线
+      </el-button>
+      <el-button @click="router.push('/manufacturing/mrp')">
+        MRP 计划
+      </el-button>
       <el-button @click="router.push('/manufacturing/boms')">
         BOM 维护
       </el-button>
@@ -610,7 +695,91 @@ async function submitIssue(): Promise<void> {
           <el-descriptions-item label="材料成本">
             {{ formatAmount(detail.materialCost) }}
           </el-descriptions-item>
+          <el-descriptions-item label="人工成本">
+            {{ formatAmount(detail.laborCost) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="实际单位成本">
+            {{ cost ? formatAmount(cost.actualUnitCost) : '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="标准成本 / 差异">
+            <template v-if="cost">
+              {{ formatAmount(cost.standardUnitCost) }} /
+              <span :class="cost.status === 'UNFAVORABLE' ? 'cost-bad' : 'cost-good'">
+                {{ formatAmount(cost.variancePerUnit) }}
+              </span>
+            </template>
+            <template v-else>
+              —
+            </template>
+          </el-descriptions-item>
         </el-descriptions>
+
+        <h3 class="detail-title">
+          工序
+        </h3>
+        <el-table
+          :data="detail.operations || []"
+          class="table-list"
+          empty-text="该工单未冻结工艺路线"
+        >
+          <el-table-column
+            prop="opNo"
+            label="#"
+            width="50"
+          />
+          <el-table-column
+            prop="name"
+            label="工序"
+            min-width="130"
+          />
+          <el-table-column
+            label="工作中心"
+            min-width="150"
+          >
+            <template #default="{ row }">
+              {{ row.workCenterName || '—' }}
+              <span class="mono">{{ row.workCenterCode }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="计划 / 完成 / 报废"
+            align="right"
+            width="170"
+          >
+            <template #default="{ row }">
+              {{ formatQty(row.plannedQty) }} / {{ formatQty(row.completedQty) }} /
+              {{ formatQty(row.scrapQty) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="状态"
+            width="100"
+          >
+            <template #default="{ row }">
+              <span
+                class="status-mark"
+                :class="statusTone(row.status)"
+              >
+                {{ labelOf(OPERATION_STATUS_LABEL, row.status) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="操作"
+            width="80"
+            align="right"
+          >
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status !== 'COMPLETED' && ['RELEASED', 'IN_PROGRESS'].includes(detail.status)"
+                link
+                @click="openReport(detail, row as WorkOrderOperation)"
+              >
+                报工
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
 
         <h3 class="detail-title">
           组件需求
@@ -732,6 +901,64 @@ async function submitIssue(): Promise<void> {
       />
     </div>
   </el-drawer>
+
+  <el-dialog
+    v-model="reportVisible"
+    :title="`工序报工 · ${reportForm.operationName}`"
+    width="480px"
+  >
+    <el-alert
+      v-if="reportError"
+      class="page-alert"
+      type="error"
+      :title="reportError"
+      :closable="false"
+      show-icon
+    />
+    <el-form label-width="96px">
+      <el-form-item label="剩余可报">
+        <span>{{ formatQty(reportForm.remaining) }}</span>
+      </el-form-item>
+      <el-form-item label="合格数量">
+        <el-input-number
+          v-model="reportForm.qtyGood"
+          :min="0"
+          :max="reportForm.remaining"
+          :controls="false"
+          class="report-number"
+        />
+      </el-form-item>
+      <el-form-item label="报废数量">
+        <el-input-number
+          v-model="reportForm.qtyScrap"
+          :min="0"
+          :max="reportForm.remaining"
+          :controls="false"
+          class="report-number"
+        />
+      </el-form-item>
+      <el-form-item label="实际工时">
+        <el-input-number
+          v-model="reportForm.minutes"
+          :min="0"
+          :controls="false"
+          class="report-number"
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="reportVisible = false">
+        取消
+      </el-button>
+      <el-button
+        type="primary"
+        :loading="reportSaving"
+        @click="submitReport"
+      >
+        提交报工
+      </el-button>
+    </template>
+  </el-dialog>
 
   <el-dialog
     v-model="createVisible"
@@ -995,5 +1222,17 @@ async function submitIssue(): Promise<void> {
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.report-number {
+  width: 100%;
+}
+
+.cost-good {
+  color: var(--success, #2f7d50);
+}
+
+.cost-bad {
+  color: var(--danger, #b23a3a);
 }
 </style>

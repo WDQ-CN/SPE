@@ -81,6 +81,12 @@ export async function queryOsv(items) {
       throw new Error(`OSV 查询失败：HTTP ${response.status} ${await response.text()}`)
     }
     const body = await response.json()
+    // 结果必须与查询一一对应；数量不足说明服务端截断或响应异常，静默少扫等于漏报
+    if (!Array.isArray(body.results) || body.results.length !== slice.length) {
+      throw new Error(
+        `OSV 返回结果数量异常：期望 ${slice.length}，实际 ${Array.isArray(body.results) ? body.results.length : '非数组'}`,
+      )
+    }
     for (let index = 0; index < slice.length; index += 1) {
       const vulns = body.results?.[index]?.vulns ?? []
       if (vulns.length === 0) continue
@@ -106,4 +112,15 @@ export function countSeverities(findings) {
     }
   }
   return { counts, total }
+}
+
+/**
+ * 仅带 CVSS 向量（SEE-CVSS）或无任何严重度标注（UNKNOWN）的漏洞无法映射到阻塞档位，
+ * 退出码不会因它们失败——但必须显式提示人工核对，避免「未判定」被读成「没问题」。
+ */
+export function unjudgedNote(counts) {
+  const seeCvss = counts['SEE-CVSS'] ?? 0
+  const unknown = counts.UNKNOWN ?? 0
+  if (seeCvss + unknown === 0) return ''
+  return `存在 ${seeCvss} 条仅带 CVSS 向量、${unknown} 条无严重度标注的漏洞，未计入阻塞判定，需人工核对（未核对 ≠ 无风险）`
 }

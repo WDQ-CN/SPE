@@ -216,6 +216,9 @@ async function seedTask(
  */
 async function openSheet(page: Page, dimension: string, taskName: string): Promise<void> {
   await page.goto('/my')
+  // 待办是长期累积的（测试库可能上千张），默认按截止日期升序 ⇒ 本轮任务在末尾。
+  // 先把范围收敛到本轮任务名，避免整表分页后“新任务在最后一页、用例超时”。
+  await page.getByPlaceholder('搜索任务、供应商或维度').fill(taskName)
   const row = page
     .locator('.el-table__row')
     .filter({ hasText: taskName })

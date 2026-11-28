@@ -61,3 +61,44 @@ export function changeSupplierStatus(
 ): Promise<void> {
   return http.put<void>(`/suppliers/${id}/status`, { status, version })
 }
+
+export interface PortalInvitationRow {
+  id: number
+  supplierId: number
+  status: string
+  expiresAt: string
+  createdAt: string
+  acceptedAt: string | null
+  portalUserId: number | null
+}
+
+export interface PortalInvitationCreated {
+  token: string
+  expiresAt: string
+}
+
+export function createPortalInvitation(
+  supplierId: number,
+  ttlHours?: number,
+): Promise<PortalInvitationCreated> {
+  const suffix = ttlHours ? `?ttlHours=${ttlHours}` : ''
+  return http.post<PortalInvitationCreated>(
+    `/suppliers/${supplierId}/portal-invitation${suffix}`,
+  )
+}
+
+export function listPortalInvitations(supplierId: number): Promise<PortalInvitationRow[]> {
+  return http.get<PortalInvitationRow[]>(`/suppliers/${supplierId}/portal-invitations`)
+}
+
+export function revokePortalInvitation(id: number): Promise<PortalInvitationRow> {
+  return http.post<PortalInvitationRow>(`/supplier-portal-invitations/${id}/revoke`)
+}
+
+export function resendPortalInvitation(
+  id: number,
+  ttlHours?: number,
+): Promise<PortalInvitationCreated> {
+  const suffix = ttlHours ? `?ttlHours=${ttlHours}` : ''
+  return http.post<PortalInvitationCreated>(`/supplier-portal-invitations/${id}/resend${suffix}`)
+}

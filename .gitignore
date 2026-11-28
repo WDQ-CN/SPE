@@ -8,6 +8,8 @@ dist/
 node_modules/
 .vite/
 *.tsbuildinfo
+# 本机构建临时目录（Windows 上 TMP/TEMP 指向项目内以绕开文件占用）
+.tmp-esbuild/
 
 # 环境与密钥（实际 .env 不入库，仅 .env.example 入库）
 .env

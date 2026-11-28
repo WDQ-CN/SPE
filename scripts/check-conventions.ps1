@@ -80,7 +80,8 @@ function RequireScanned([string]$name, [int]$count, [string]$what) {
 # 只扫手写的文件：产物与依赖目录一律不看
 $excluded = '\\(\.git|node_modules|target|dist|test-results|archunit_store|\.idea)\\'
 function RepoFiles([string]$filter) {
-  Get-ChildItem -Path $root -Recurse -File -Filter $filter |
+  # 并行测试/清理会瞬时删除 test-results 等目录；遍历时不要因此中断（空扫描仍由 RequireScanned 兜底）
+  Get-ChildItem -Path $root -Recurse -File -Filter $filter -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -notmatch $excluded }
 }
 
@@ -272,10 +273,35 @@ $javaScanned = RequireScanned 'no-sql-interpolation' $javaFiles.Count '后端主
 $sqlHits = @()
 foreach ($file in $javaFiles) {
   $lines = [System.IO.File]::ReadAllText($file.FullName, $utf8NoBom) -split "`r?`n"
+  # Only flag ${} inside MyBatis SQL annotations (@Select/@Update/@Insert/@Delete or <script>).
+  # Spring property placeholders (@Value("${...}"), @Scheduled(cron = "${...}")) are not SQL.
+  $inSql = $false
+  $textBlockOpen = $false
   for ($i = 0; $i -lt $lines.Count; $i++) {
-    $t = $lines[$i].TrimStart()
+    $line = $lines[$i]
+    $t = $line.TrimStart()
     if ($t.StartsWith('*') -or $t.StartsWith('//') -or $t.StartsWith('/*')) { continue }
-    if ($lines[$i].Contains('${')) { $sqlHits += "$(Rel $file.FullName):$($i + 1)" }
+    if (-not $inSql -and (($t.StartsWith('@') -and $t -match '(Select|Update|Insert|Delete)\s*\(') -or $line.Contains('<script>'))) {
+      $inSql = $true
+      $textBlockOpen = $false
+    }
+    if ($inSql -and $line.Contains('${')) { $sqlHits += "$(Rel $file.FullName):$($i + 1)" }
+    if ($inSql) {
+      $quotes = ([regex]::Matches($line, '"""')).Count
+      if ($quotes -ge 2) {
+        $inSql = $false
+        $textBlockOpen = $false
+      } elseif ($quotes -eq 1) {
+        if ($textBlockOpen) {
+          $inSql = $false
+          $textBlockOpen = $false
+        } else {
+          $textBlockOpen = $true
+        }
+      } elseif (-not $textBlockOpen -and ($line -match '\)\s*;?\s*$')) {
+        $inSql = $false
+      }
+    }
   }
 }
 if ($javaScanned -and $sqlHits.Count -eq 0) {

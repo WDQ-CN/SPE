@@ -6,6 +6,7 @@ import type {
   AnalyticsRanking,
   AnalyticsSupplierOption,
   AnalyticsTrend,
+  SupplierScorecards,
 } from '@/shared/types/dto'
 
 /** 分析看板接口（M5 W4，02 §4）：只读 EFFECTIVE；权限 ADMIN/MANAGER/VIEWER。 */
@@ -40,6 +41,17 @@ export function getAnalyticsRanking(params: RankingParams): Promise<AnalyticsRan
     quarter: params.quarter,
     category: params.category || undefined,
     grade: params.grade || undefined,
+  })
+}
+
+export function getSupplierScorecards(
+  companyId: number,
+  params: PeriodParams,
+): Promise<SupplierScorecards> {
+  return http.get<SupplierScorecards>('/analytics/supplier-scorecards', {
+    companyId,
+    year: params.year,
+    quarter: params.quarter,
   })
 }
 

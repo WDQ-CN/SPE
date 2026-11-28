@@ -9,10 +9,13 @@ import {
   confirmSalesOrder,
   createSalesOrder,
   getSalesOrder,
+  getSalesOrderAtp,
+  getSalesOrderPriceCheck,
   listCompanies,
   listCustomers,
   listItems,
   listSalesOrders,
+  lookupSalesPrice,
   type CompanyOption,
   type CustomerOption,
   type ItemOption,
@@ -158,6 +161,23 @@ function onItemChange(line: SalesLineForm): void {
   if (item) {
     line.uom = item.baseUom
   }
+  if (!line.itemId) {
+    return
+  }
+  void lookupSalesPrice({
+    itemId: line.itemId,
+    uom: line.uom || item?.baseUom || 'EA',
+    qty: line.qty || 1,
+    currency: form.currency || 'CNY',
+  })
+    .then((result) => {
+      if (result.found && result.price !== null) {
+        line.unitPrice = result.price
+      }
+    })
+    .catch(() => {
+      // 无有效价目表时保留手工输入
+    })
 }
 
 function addLine(): void {
@@ -245,15 +265,86 @@ async function openDetail(id: number): Promise<void> {
 
 async function changeStatus(row: SalesOrderRow, action: 'confirm' | 'cancel'): Promise<void> {
   const verb = action === 'confirm' ? '确认' : '取消'
-  const confirmed = await ElMessageBox.confirm(`确定要${verb}订单「${row.orderNo}」吗？`, '提示', {
-    type: 'warning',
-  }).catch(() => false)
-  if (confirmed === false) {
-    return
+  let override:
+    | { overrideAtp: boolean; overridePrice: boolean; overrideReason: string | null }
+    | undefined
+  if (action === 'confirm') {
+    try {
+      const atp = await getSalesOrderAtp(row.id)
+      if (!atp.sufficient) {
+        const shortages = atp.items
+          .filter((item) => item.shortageQty > 0)
+          .map(
+            (item) =>
+              `${item.itemCode || `#${item.itemId}`} 缺 ${formatQty(item.shortageQty)}`,
+          )
+          .join('；')
+        const prompted = await ElMessageBox.prompt(
+          `ATP 不足：${shortages}。如确需确认，请填写放行原因。`,
+          'ATP 不足',
+          {
+            inputPlaceholder: '例如：客户长期合作，允许超卖',
+            inputValidator: (value) => Boolean(value && value.trim()) || '放行原因不能为空',
+            type: 'warning',
+          },
+        ).catch(() => null)
+        if (!prompted) {
+          return
+        }
+        override = {
+          overrideAtp: true,
+          overridePrice: false,
+          overrideReason: prompted.value.trim(),
+        }
+      }
+    } catch {
+      // ATP 查询失败时回退到服务端守卫
+    }
+    try {
+      const priceCheck = await getSalesOrderPriceCheck(row.id)
+      if (!priceCheck.sufficient) {
+        const details = priceCheck.violations
+          .slice(0, 5)
+          .map(
+            (violation) =>
+              `${violation.itemCode || `#${violation.itemId}`} 单价 ${violation.unitPrice}，底线 ${violation.floorPrice}`,
+          )
+          .join('；')
+        const prompted = await ElMessageBox.prompt(
+          `低于最低毛利率 ${(priceCheck.minMarginRate * 100).toFixed(1)}%：${details}。如确需确认，请填写放行原因。`,
+          '价格低于底线',
+          {
+            inputPlaceholder: '例如：战略性订单，已获销售总监批准',
+            inputValidator: (value) => Boolean(value && value.trim()) || '放行原因不能为空',
+            type: 'warning',
+          },
+        ).catch(() => null)
+        if (!prompted) {
+          return
+        }
+        override = {
+          overrideAtp: override?.overrideAtp ?? false,
+          overridePrice: true,
+          overrideReason: prompted.value.trim(),
+        }
+      }
+    } catch {
+      // 价格检查失败时回退到服务端守卫
+    }
+  }
+  if (!override) {
+    const confirmed = await ElMessageBox.confirm(
+      `确定要${verb}订单「${row.orderNo}」吗？`,
+      '提示',
+      { type: 'warning' },
+    ).catch(() => false)
+    if (confirmed === false) {
+      return
+    }
   }
   try {
     if (action === 'confirm') {
-      await confirmSalesOrder(row.id)
+      await confirmSalesOrder(row.id, override)
     } else {
       await cancelSalesOrder(row.id)
     }

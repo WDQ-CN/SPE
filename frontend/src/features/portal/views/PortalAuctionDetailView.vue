@@ -7,6 +7,8 @@ import {
   getPortalAuctionBids,
   getPortalAuctionResult,
   getPortalAuctionState,
+  portalAuctionStreamUrl,
+  requestPortalStreamToken,
   submitPortalBid,
   type PortalAuctionDetail,
   type PortalAuctionResult,
@@ -35,7 +37,11 @@ const loading = ref(false)
 const error = ref('')
 const biddingLot = ref<number | null>(null)
 const bidAmounts = reactive<Record<number, number>>({})
-let timer: number | undefined
+const liveMode = ref<'sse' | 'poll' | 'off'>('off')
+let source: EventSource | null = null
+let pollTimer: number | undefined
+let reconnectTimer: number | undefined
+let reconnectAttempts = 0
 let stateRefreshing = false
 
 const live = computed(() => detail.value?.status === 'LIVE')
@@ -97,27 +103,140 @@ async function refreshState(): Promise<void> {
   }
 }
 
+function closeStream(): void {
+  source?.close()
+  source = null
+}
+
+function startPolling(): void {
+  closeStream()
+  if (pollTimer !== undefined || !live.value) {
+    return
+  }
+  liveMode.value = 'poll'
+  pollTimer = window.setInterval(() => void refreshState(), 5000)
+}
+
+function stopLive(): void {
+  closeStream()
+  if (pollTimer !== undefined) {
+    window.clearInterval(pollTimer)
+    pollTimer = undefined
+  }
+  if (reconnectTimer !== undefined) {
+    window.clearTimeout(reconnectTimer)
+    reconnectTimer = undefined
+  }
+  liveMode.value = 'off'
+}
+
+function applyState(next: PortalAuctionState): void {
+  state.value = next
+  if (!detail.value) {
+    return
+  }
+  detail.value.status = next.status
+  detail.value.endAt = next.endAt
+  const lot = detail.value.lots.find((item) => item.id === next.lotId)
+  if (lot) {
+    lot.currentLowestAmount = next.lowestAmount
+    lot.myRank = next.myRank
+    lot.myLastAmount = next.myLastAmount
+  }
+  if (next.status === 'CLOSED' || next.status === 'AWARDED') {
+    stopLive()
+    void getPortalAuctionResult(auctionId.value)
+      .then((loaded) => {
+        result.value = loaded
+      })
+      .catch(() => undefined)
+  }
+}
+
+function scheduleReconnect(): void {
+  if (reconnectTimer !== undefined || reconnectAttempts >= 3 || !live.value) {
+    return
+  }
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = undefined
+    reconnectAttempts += 1
+    void connectStream()
+  }, 8000)
+}
+
+/** 一次性短令牌 + EventSource；失败时退回 5 秒状态轮询（docs/erp/56 §6）。 */
+async function connectStream(): Promise<void> {
+  closeStream()
+  if (!live.value) {
+    return
+  }
+  if (typeof EventSource === 'undefined') {
+    startPolling()
+    return
+  }
+  try {
+    const issued = await requestPortalStreamToken(auctionId.value)
+    if (!live.value) {
+      return
+    }
+    const stream = new EventSource(portalAuctionStreamUrl(auctionId.value, issued.token))
+    source = stream
+    stream.addEventListener('state', (event) => {
+      if (source !== stream) {
+        return
+      }
+      reconnectAttempts = 0
+      liveMode.value = 'sse'
+      if (pollTimer !== undefined) {
+        window.clearInterval(pollTimer)
+        pollTimer = undefined
+      }
+      try {
+        applyState(JSON.parse((event as MessageEvent).data) as PortalAuctionState)
+      } catch {
+        // 单帧损坏不影响后续推送
+      }
+    })
+    stream.onerror = () => {
+      if (source !== stream) {
+        return
+      }
+      closeStream()
+      startPolling()
+      scheduleReconnect()
+    }
+  } catch {
+    startPolling()
+  }
+}
+
 onMounted(async () => {
   await load()
-  timer = window.setInterval(() => void refreshState(), 5000)
+  if (live.value) {
+    void connectStream()
+  }
 })
 
 onUnmounted(() => {
-  if (timer !== undefined) {
-    window.clearInterval(timer)
-  }
+  stopLive()
 })
 
 watch(
   () => route.params.id,
   () => {
+    stopLive()
+    reconnectAttempts = 0
     auctionId.value = Number(route.params.id)
     detail.value = null
     state.value = null
     bids.value = []
     result.value = null
     error.value = ''
-    void load()
+    void load().then(() => {
+      if (live.value) {
+        void connectStream()
+      }
+    })
   },
 )
 
@@ -189,7 +308,8 @@ async function bid(lot: PortalAuctionLot): Promise<void> {
         {{ labelOf(AUCTION_STATUS_LABEL, detail.status) }}
       </span>
       <span>结束：{{ formatDateTime(detail.endAt) }}</span>
-      <span v-if="live">剩余（最近轮询）：{{ remainingText }}</span>
+      <span v-if="live && liveMode === 'sse'">实时推送 · 剩余：{{ remainingText }}</span>
+      <span v-else-if="live">剩余（轮询兜底）：{{ remainingText }}</span>
       <span>防狙击：{{ detail.antiSnipingSeconds }} 秒 / 最多 {{ detail.maxExtensions }} 次</span>
       <span>{{ detail.sealed ? '密封报价' : '公开竞价' }}</span>
     </div>

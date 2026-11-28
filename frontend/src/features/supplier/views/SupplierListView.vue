@@ -7,9 +7,14 @@ import 'element-plus/es/components/message-box/style/css'
 
 import {
   changeSupplierStatus,
+  createPortalInvitation,
   createSupplier,
+  listPortalInvitations,
   listSuppliers,
+  resendPortalInvitation,
+  revokePortalInvitation,
   updateSupplier,
+  type PortalInvitationRow,
 } from '@/features/supplier/api'
 import { usePagedList } from '@/shared/composables/usePagedList'
 import { useSubmit } from '@/shared/composables/useSubmit'
@@ -119,6 +124,90 @@ async function toggleStatus(row: SupplierSummary): Promise<void> {
     await load()
   } catch {
     // 3xxx（版本冲突）与 4xxx/5xxx 已由 http 拦截器提示，其中 3xxx 还会刷新当前视图
+  }
+}
+
+// ---- 门户邀请 ----
+const PORTAL_INVITATION_STATUS_LABEL: Record<string, string> = {
+  PENDING: '待接受',
+  ACCEPTED: '已接受',
+  REVOKED: '已撤销',
+  EXPIRED: '已过期',
+}
+
+const portalVisible = ref(false)
+const portalSupplier = ref<SupplierSummary | null>(null)
+const portalLoading = ref(false)
+const invitations = ref<PortalInvitationRow[]>([])
+
+function portalTime(value: string | null): string {
+  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
+}
+
+async function openPortal(row: SupplierSummary): Promise<void> {
+  portalSupplier.value = row
+  portalVisible.value = true
+  await loadInvitations()
+}
+
+async function loadInvitations(): Promise<void> {
+  if (!portalSupplier.value) {
+    return
+  }
+  portalLoading.value = true
+  try {
+    invitations.value = await listPortalInvitations(portalSupplier.value.id)
+  } catch {
+    invitations.value = []
+  } finally {
+    portalLoading.value = false
+  }
+}
+
+async function showToken(token: string): Promise<void> {
+  await ElMessageBox.alert(
+    `邀请 Token（仅显示一次，请通过安全渠道发给供应商）：\n${token}`,
+    '门户邀请',
+    { confirmButtonText: '已记录' },
+  ).catch(() => false)
+}
+
+async function createInvitation(): Promise<void> {
+  if (!portalSupplier.value) {
+    return
+  }
+  try {
+    const created = await createPortalInvitation(portalSupplier.value.id)
+    await showToken(created.token)
+    await loadInvitations()
+  } catch {
+    // http 拦截器已提示
+  }
+}
+
+async function revokeInvitation(row: PortalInvitationRow): Promise<void> {
+  const confirmed = await ElMessageBox.confirm('确定撤销该邀请吗？', '撤销邀请', {
+    type: 'warning',
+  }).catch(() => false)
+  if (confirmed === false) {
+    return
+  }
+  try {
+    await revokePortalInvitation(row.id)
+    ElMessage.success('邀请已撤销')
+    await loadInvitations()
+  } catch {
+    // http 拦截器已提示
+  }
+}
+
+async function resendInvitation(row: PortalInvitationRow): Promise<void> {
+  try {
+    const created = await resendPortalInvitation(row.id)
+    await showToken(created.token)
+    await loadInvitations()
+  } catch {
+    // http 拦截器已提示
   }
 }
 </script>
@@ -248,7 +337,7 @@ async function toggleStatus(row: SupplierSummary): Promise<void> {
       </el-table-column>
       <el-table-column
         label="操作"
-        width="150"
+        width="220"
         align="right"
       >
         <template #default="{ row }">
@@ -257,6 +346,12 @@ async function toggleStatus(row: SupplierSummary): Promise<void> {
             @click="openDialog(row as SupplierSummary)"
           >
             编辑
+          </el-button>
+          <el-button
+            link
+            @click="openPortal(row as SupplierSummary)"
+          >
+            门户邀请
           </el-button>
           <el-button
             link
@@ -278,6 +373,87 @@ async function toggleStatus(row: SupplierSummary): Promise<void> {
       @size-change="() => void load(1)"
     />
   </section>
+
+  <el-drawer
+    v-model="portalVisible"
+    title="门户邀请"
+    size="620px"
+  >
+    <div
+      v-loading="portalLoading"
+      class="portal-body"
+    >
+      <div class="portal-head">
+        <strong>
+          {{ portalSupplier?.code }} · {{ portalSupplier?.name }}
+        </strong>
+        <el-button
+          type="primary"
+          size="small"
+          @click="createInvitation"
+        >
+          新建邀请
+        </el-button>
+      </div>
+      <el-table :data="invitations">
+        <el-table-column
+          label="状态"
+          width="100"
+        >
+          <template #default="{ row }">
+            {{ PORTAL_INVITATION_STATUS_LABEL[(row as PortalInvitationRow).status] ?? (row as PortalInvitationRow).status }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="过期时间"
+          min-width="170"
+        >
+          <template #default="{ row }">
+            {{ portalTime((row as PortalInvitationRow).expiresAt) }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="创建时间"
+          min-width="170"
+        >
+          <template #default="{ row }">
+            {{ portalTime((row as PortalInvitationRow).createdAt) }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="接受时间"
+          min-width="170"
+        >
+          <template #default="{ row }">
+            {{ portalTime((row as PortalInvitationRow).acceptedAt) }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="操作"
+          width="140"
+        >
+          <template #default="{ row }">
+            <el-button
+              v-if="(row as PortalInvitationRow).status === 'PENDING'"
+              link
+              type="danger"
+              @click="revokeInvitation(row as PortalInvitationRow)"
+            >
+              撤销
+            </el-button>
+            <el-button
+              v-if="(row as PortalInvitationRow).status !== 'ACCEPTED'"
+              link
+              type="primary"
+              @click="resendInvitation(row as PortalInvitationRow)"
+            >
+              重发
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+  </el-drawer>
 
   <el-dialog
     v-model="dialogVisible"
@@ -351,4 +527,15 @@ async function toggleStatus(row: SupplierSummary): Promise<void> {
   font-weight: 500;
 }
 
+.portal-body {
+  min-height: 200px;
+}
+
+.portal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
 </style>

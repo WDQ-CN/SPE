@@ -3,7 +3,7 @@ import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 
-import { login } from '@/features/auth/api'
+import { login, verifyMfa, type LoginResult } from '@/features/auth/api'
 import { useAuthStore } from '@/features/auth/store'
 import { useSubmit } from '@/shared/composables/useSubmit'
 import { APP_NAME } from '@/shared/constants'
@@ -15,6 +15,9 @@ const router = useRouter()
 
 const formRef = ref<FormInstance>()
 const form = reactive({ username: '', password: '' })
+const mfaStep = ref(false)
+const challengeToken = ref('')
+const mfaCode = ref('')
 
 const { submitting, errorMessage, run } = useSubmit()
 
@@ -26,6 +29,19 @@ const rules: FormRules = {
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 }
 
+async function completeSession(result: LoginResult): Promise<void> {
+  if (!result.token) {
+    return
+  }
+  auth.setSession({
+    token: result.token,
+    name: result.name,
+    roles: result.roles,
+    department: result.department,
+  })
+  await router.replace(safeRedirect(route.query.redirect))
+}
+
 async function submit(): Promise<void> {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) {
@@ -33,13 +49,23 @@ async function submit(): Promise<void> {
   }
   await run(async () => {
     const result = await login({ username: form.username.trim(), password: form.password })
-    auth.setSession({
-      token: result.token,
-      name: result.name,
-      roles: result.roles,
-      department: result.department,
-    })
-    await router.replace(safeRedirect(route.query.redirect))
+    if (result.mfaRequired) {
+      challengeToken.value = result.challengeToken ?? ''
+      mfaCode.value = ''
+      mfaStep.value = true
+      return
+    }
+    await completeSession(result)
+  })
+}
+
+async function verify(): Promise<void> {
+  if (!/^\d{6}$/.test(mfaCode.value.trim())) {
+    ElMessage.warning('请输入 6 位验证码')
+    return
+  }
+  await run(async () => {
+    await completeSession(await verifyMfa(challengeToken.value, mfaCode.value.trim()))
   })
 }
 </script>
@@ -90,6 +116,7 @@ async function submit(): Promise<void> {
         />
 
         <el-form
+          v-if="!mfaStep"
           ref="formRef"
           :model="form"
           :rules="rules"
@@ -127,6 +154,37 @@ async function submit(): Promise<void> {
             @click="submit"
           >
             登录
+          </el-button>
+        </el-form>
+
+        <el-form
+          v-else
+          label-width="72px"
+          @submit.prevent="verify"
+        >
+          <el-form-item label="验证码">
+            <el-input
+              v-model="mfaCode"
+              maxlength="6"
+              placeholder="6 位动态验证码"
+              :disabled="submitting"
+              @keyup.enter="verify"
+            />
+          </el-form-item>
+          <el-button
+            type="primary"
+            class="login__submit"
+            :loading="submitting"
+            @click="verify"
+          >
+            验证并登录
+          </el-button>
+          <el-button
+            class="login__submit"
+            text
+            @click="mfaStep = false"
+          >
+            返回账号密码
           </el-button>
         </el-form>
       </el-card>

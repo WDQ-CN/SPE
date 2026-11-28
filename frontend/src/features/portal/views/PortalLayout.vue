@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { portalLogout, portalUser } from '@/features/portal/api'
+import { changePortalPassword, portalLogout, portalUser } from '@/features/portal/api'
 
 const router = useRouter()
 const route = useRoute()
@@ -12,6 +12,42 @@ const active = computed(() => (route.path.startsWith('/portal/rfqs') ? 'rfqs' : 
 async function logout(): Promise<void> {
   await portalLogout().catch(() => undefined)
   await router.replace({ name: 'portal-login' })
+}
+
+const passwordVisible = ref(false)
+const passwordSaving = ref(false)
+const passwordError = ref('')
+const passwordForm = reactive({ current: '', next: '', confirm: '' })
+
+function openPassword(): void {
+  passwordForm.current = ''
+  passwordForm.next = ''
+  passwordForm.confirm = ''
+  passwordError.value = ''
+  passwordVisible.value = true
+}
+
+async function submitPassword(): Promise<void> {
+  if (!passwordForm.current || !passwordForm.next) {
+    passwordError.value = '请填写当前口令与新口令'
+    return
+  }
+  if (passwordForm.next !== passwordForm.confirm) {
+    passwordError.value = '两次输入的新口令不一致'
+    return
+  }
+  passwordSaving.value = true
+  passwordError.value = ''
+  try {
+    await changePortalPassword(passwordForm.current, passwordForm.next)
+    passwordVisible.value = false
+    ElMessage.success('口令已更新，请重新登录')
+    await logout()
+  } catch (caught) {
+    passwordError.value = caught instanceof Error ? caught.message : '口令修改失败'
+  } finally {
+    passwordSaving.value = false
+  }
 }
 </script>
 
@@ -46,6 +82,12 @@ async function logout(): Promise<void> {
         <span>{{ portalUser?.loginName }}</span>
         <el-button
           link
+          @click="openPassword"
+        >
+          修改口令
+        </el-button>
+        <el-button
+          link
           @click="logout"
         >
           退出
@@ -55,6 +97,59 @@ async function logout(): Promise<void> {
     <main class="portal-main">
       <router-view />
     </main>
+
+    <el-dialog
+      v-model="passwordVisible"
+      title="修改口令"
+      width="420px"
+    >
+      <el-alert
+        v-if="passwordError"
+        class="page-alert"
+        type="error"
+        :title="passwordError"
+        :closable="false"
+        show-icon
+      />
+      <el-form label-width="88px">
+        <el-form-item label="当前口令">
+          <el-input
+            v-model="passwordForm.current"
+            type="password"
+            show-password
+            autocomplete="current-password"
+          />
+        </el-form-item>
+        <el-form-item label="新口令">
+          <el-input
+            v-model="passwordForm.next"
+            type="password"
+            show-password
+            autocomplete="new-password"
+          />
+        </el-form-item>
+        <el-form-item label="确认口令">
+          <el-input
+            v-model="passwordForm.confirm"
+            type="password"
+            show-password
+            autocomplete="new-password"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="passwordVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="passwordSaving"
+          @click="submitPassword"
+        >
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 

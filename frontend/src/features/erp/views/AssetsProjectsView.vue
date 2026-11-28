@@ -4,10 +4,14 @@ import { onMounted, ref } from 'vue'
 import {
   listCompanies,
   listCustomers,
+  listItems,
   listPlants,
+  listWarehouses,
   type CompanyOption,
   type CustomerOption,
+  type ItemOption,
   type PlantOption,
+  type WarehouseOption,
 } from '@/features/erp/api'
 import AssetPanel from '@/features/erp/components/AssetPanel.vue'
 import ProjectPanel from '@/features/erp/components/ProjectPanel.vue'
@@ -16,6 +20,8 @@ import TimesheetPanel from '@/features/erp/components/TimesheetPanel.vue'
 const companies = ref<CompanyOption[]>([])
 const plants = ref<PlantOption[]>([])
 const customers = ref<CustomerOption[]>([])
+const warehouses = ref<WarehouseOption[]>([])
+const items = ref<ItemOption[]>([])
 const loading = ref(false)
 const ready = ref(false)
 const error = ref('')
@@ -24,14 +30,18 @@ async function loadOptions(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [companyList, plantList, customerList] = await Promise.all([
+    const [companyList, plantList, customerList, warehouseList, itemList] = await Promise.all([
       listCompanies(),
       listPlants(),
       listCustomers(),
+      listWarehouses(),
+      listItems(),
     ])
     companies.value = companyList
     plants.value = plantList
     customers.value = customerList
+    warehouses.value = warehouseList
+    items.value = itemList
     ready.value = true
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '主数据加载失败'
@@ -83,6 +93,8 @@ onMounted(() => void loadOptions())
       <AssetPanel
         :companies="companies"
         :plants="plants"
+        :warehouses="warehouses"
+        :items="items"
       />
     </el-tab-pane>
     <el-tab-pane

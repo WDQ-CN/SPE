@@ -9,6 +9,13 @@ export const SALES_ORDER_STATUS_LABEL: Record<string, string> = {
   CANCELED: '已取消',
 }
 
+export const SALES_QUOTE_STATUS_LABEL: Record<string, string> = {
+  DRAFT: '草稿',
+  SENT: '已发送',
+  ACCEPTED: '已转订单',
+  EXPIRED: '已过期',
+}
+
 export const PURCHASE_ORDER_STATUS_LABEL: Record<string, string> = {
   DRAFT: '草稿',
   APPROVED: '已审批',
@@ -35,6 +42,61 @@ export const WORK_ORDER_STATUS_LABEL: Record<string, string> = {
   CANCELED: '已取消',
 }
 
+export const OPERATION_STATUS_LABEL: Record<string, string> = {
+  PENDING: '待开工',
+  IN_PROGRESS: '进行中',
+  COMPLETED: '已完工',
+}
+
+export const WORK_CENTER_STATUS_LABEL: Record<string, string> = {
+  ACTIVE: '已启用',
+  INACTIVE: '已停用',
+}
+
+export const ROUTING_STATUS_LABEL: Record<string, string> = {
+  DRAFT: '草稿',
+  ACTIVE: '已生效',
+  INACTIVE: '已停用',
+}
+
+export const MRP_RUN_STATUS_LABEL: Record<string, string> = {
+  RUNNING: '运行中',
+  COMPLETED: '已完成',
+  FAILED: '失败',
+}
+
+export const PLANNED_ORDER_TYPE_LABEL: Record<string, string> = {
+  PRODUCTION: '生产建议',
+  PURCHASE: '采购建议',
+}
+
+export const PLANNED_ORDER_STATUS_LABEL: Record<string, string> = {
+  PLANNED: '待执行',
+  FIRMED: '已转工单',
+  CANCELED: '已取消',
+  SUPERSEDED: '已被新计划取代',
+}
+
+export const FISCAL_PERIOD_STATUS_LABEL: Record<string, string> = {
+  OPEN: '开放',
+  CLOSED: '已关闭',
+  LOCKED: '已锁定',
+}
+
+export const MILESTONE_STATUS_LABEL: Record<string, string> = {
+  PLANNED: '待确认',
+  RECOGNIZED: '已确认',
+  CANCELED: '已取消',
+}
+
+export const REPORT_RUN_STATUS_LABEL: Record<string, string> = {
+  PENDING: '排队中',
+  RUNNING: '执行中',
+  SUCCESS: '成功',
+  FAILED: '失败',
+  EXPIRED: '已过期',
+}
+
 export const INSPECTION_PLAN_STATUS_LABEL: Record<string, string> = {
   DRAFT: '草稿',
   ACTIVE: '已生效',
@@ -51,7 +113,7 @@ export const CERT_EFFECTIVE_STATUS_LABEL: Record<string, string> = {
   VALID: '有效',
   EXPIRING: '即将到期',
   EXPIRED: '已过期',
-  REVOKED: '已撤销',
+  REVOKED: '已吊销',
 }
 
 export const INSPECTION_STATUS_LABEL: Record<string, string> = {
@@ -60,12 +122,30 @@ export const INSPECTION_STATUS_LABEL: Record<string, string> = {
   PASSED: '合格',
   FAILED: '不合格',
   DEVIATED: '让步接收',
+  CANCELED: '已取消',
 }
 
 export const NCR_STATUS_LABEL: Record<string, string> = {
   OPEN: '待处置',
+  PENDING_APPROVAL: '待审批',
   DISPOSITIONED: '已处置',
   CLOSED: '已关闭',
+}
+
+export const EXPENSE_CATEGORY_LABEL: Record<string, string> = {
+  TRAVEL: '差旅',
+  MEALS: '餐饮',
+  OFFICE: '办公',
+  TRANSPORT: '交通',
+  OTHER: '其他',
+}
+
+export const EXPENSE_CLAIM_STATUS_LABEL: Record<string, string> = {
+  DRAFT: '草稿',
+  SUBMITTED: '待审批',
+  APPROVED: '已通过',
+  REJECTED: '已驳回',
+  CANCELED: '已取消',
 }
 
 export const NCR_DISPOSITION_LABEL: Record<string, string> = {
@@ -81,6 +161,44 @@ export const CAPA_STATUS_LABEL: Record<string, string> = {
   IN_PROGRESS: '进行中',
   VERIFIED: '已验证',
   CLOSED: '已关闭',
+}
+
+export const AUDIT_STATUS_LABEL: Record<string, string> = {
+  PLANNED: '已计划',
+  IN_PROGRESS: '审核中',
+  COMPLETED: '已完成',
+  CANCELED: '已取消',
+}
+
+export const AUDIT_TYPE_LABEL: Record<string, string> = {
+  ON_SITE: '现场审核',
+  DOCUMENT: '文件审核',
+  REMOTE: '远程审核',
+}
+
+export const AUDIT_SEVERITY_LABEL: Record<string, string> = {
+  MAJOR: '严重',
+  MINOR: '轻微',
+  OBSERVATION: '观察项',
+}
+
+export const QUALITY_COST_TYPE_LABEL: Record<string, string> = {
+  PREVENTION: '预防成本',
+  APPRAISAL: '鉴定成本',
+  INTERNAL_FAILURE: '内部失败成本',
+  EXTERNAL_FAILURE: '外部失败成本',
+}
+
+export const ASSET_MAINTENANCE_STATUS_LABEL: Record<string, string> = {
+  PLANNED: '已计划',
+  IN_PROGRESS: '维修中',
+  COMPLETED: '已完成',
+  CANCELED: '已取消',
+}
+
+export const ASSET_MAINTENANCE_TYPE_LABEL: Record<string, string> = {
+  PLANNED: '计划保养',
+  FAULT: '故障维修',
 }
 
 export const RESERVATION_STATUS_LABEL: Record<string, string> = {
@@ -147,6 +265,84 @@ export const AWARD_STATUS_LABEL: Record<string, string> = {
   PO_CREATED: '已转 PO',
   CONTRACT_CREATED: '已转合同',
   CANCELED: '已取消',
+}
+
+export const JOURNAL_STATUS_LABEL: Record<string, string> = {
+  POSTED: '已过账',
+  VOID: '已作废',
+}
+
+export const ACCOUNT_TYPE_LABEL: Record<string, string> = {
+  ASSET: '资产',
+  LIABILITY: '负债',
+  EQUITY: '权益',
+  REVENUE: '收入',
+  EXPENSE: '费用',
+}
+
+export const NORMAL_BALANCE_LABEL: Record<string, string> = {
+  DEBIT: '借方',
+  CREDIT: '贷方',
+}
+
+export const PRICE_LIST_TYPE_LABEL: Record<string, string> = {
+  SALES: '销售价格表',
+  PURCHASE: '采购价格表',
+}
+
+export const TAX_TYPE_LABEL: Record<string, string> = {
+  INPUT: '进项',
+  OUTPUT: '销项',
+}
+
+export const WORKFLOW_DEFINITION_STATUS_LABEL: Record<string, string> = {
+  DRAFT: '草稿',
+  ACTIVE: '已生效',
+  INACTIVE: '已停用',
+}
+
+export const WORKFLOW_INSTANCE_STATUS_LABEL: Record<string, string> = {
+  RUNNING: '审批中',
+  APPROVED: '已通过',
+  REJECTED: '已驳回',
+  CANCELED: '已取消',
+}
+
+export const WORKFLOW_TASK_STATUS_LABEL: Record<string, string> = {
+  PENDING: '待处理',
+  APPROVED: '已通过',
+  REJECTED: '已驳回',
+  CANCELED: '已取消',
+}
+
+export const SUBSCRIPTION_STATUS_LABEL: Record<string, string> = {
+  ACTIVE: '启用',
+  DISABLED: '停用',
+}
+
+export const OUTBOX_STATUS_LABEL: Record<string, string> = {
+  PENDING: '待发送',
+  SENT: '已发送',
+  FAILED: '失败',
+  DEAD: '已死信',
+}
+
+export const DELIVERY_STATUS_LABEL: Record<string, string> = {
+  PENDING: '待投递',
+  SENT: '已投递',
+  FAILED: '失败',
+}
+
+export const SOD_RULE_STATUS_LABEL: Record<string, string> = {
+  ACTIVE: '启用',
+  INACTIVE: '停用',
+}
+
+export const SOD_EXCEPTION_STATUS_LABEL: Record<string, string> = {
+  PENDING: '待审批',
+  APPROVED: '已批准',
+  REJECTED: '已驳回',
+  EXPIRED: '已过期',
 }
 
 export const ASSET_STATUS_LABEL: Record<string, string> = {
@@ -328,10 +524,12 @@ const SUCCESS_STATUS = new Set([
   'AWARDED',
   'QUOTED',
   'SUBMITTED',
+  'RECOGNIZED',
   'PO_CREATED',
   'CONTRACT_CREATED',
   'CONVERTED',
   'EXPIRING',
+  'ACKNOWLEDGED',
 ])
 
 const WARNING_STATUS = new Set([
@@ -359,6 +557,11 @@ const WARNING_STATUS = new Set([
   'EXPIRED',
   'REVOKED',
   'DISPOSED',
+  'RUNNING',
+  'PENDING',
+  'SENT',
+  'FAILED',
+  'DEAD',
 ])
 
 /** 映射到全局 `.status-mark` 的颜色修饰类 */

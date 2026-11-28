@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import {
+  getLotTrace,
   inventoryValuation,
   listCompanies,
   listInventoryStock,
@@ -12,9 +13,10 @@ import {
   type InventoryStockRow,
   type InventoryValuationReport,
   type ItemOption,
+  type LotTrace,
   type WarehouseOption,
 } from '@/features/erp/api'
-import { formatAmount, formatQty } from '@/features/erp/format'
+import { formatAmount, formatDateTime, formatQty } from '@/features/erp/format'
 import { usePagedList } from '@/shared/composables/usePagedList'
 
 const router = useRouter()
@@ -92,6 +94,27 @@ function resetSearch(): void {
   query.warehouseId = undefined
   query.itemId = undefined
   void load(1)
+}
+
+// ---- 批次追溯 ----
+const traceVisible = ref(false)
+const traceLoading = ref(false)
+const trace = ref<LotTrace | null>(null)
+
+async function openTrace(row: InventoryStockRow): Promise<void> {
+  if (!row.lotId) {
+    ElMessage.warning('该库存行没有批次，无法追溯')
+    return
+  }
+  traceVisible.value = true
+  traceLoading.value = true
+  try {
+    trace.value = await getLotTrace(row.lotId)
+  } catch {
+    trace.value = null
+  } finally {
+    traceLoading.value = false
+  }
 }
 </script>
 
@@ -282,6 +305,22 @@ function resetSearch(): void {
           {{ formatAmount((row as InventoryStockRow).totalValue) }}
         </template>
       </el-table-column>
+      <el-table-column
+        label="操作"
+        width="90"
+        align="right"
+      >
+        <template #default="{ row }">
+          <el-button
+            v-if="(row as InventoryStockRow).lotId"
+            link
+            type="primary"
+            @click="openTrace(row as InventoryStockRow)"
+          >
+            追溯
+          </el-button>
+        </template>
+      </el-table-column>
     </el-table>
 
     <ListPagination
@@ -294,6 +333,101 @@ function resetSearch(): void {
       @size-change="() => void load(1)"
     />
   </section>
+
+  <el-drawer
+    v-model="traceVisible"
+    title="批次追溯"
+    size="760px"
+  >
+    <div v-loading="traceLoading">
+      <template v-if="trace">
+        <el-descriptions
+          :column="2"
+          border
+        >
+          <el-descriptions-item label="批次">
+            <span class="mono">{{ trace.lotNo }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="物料">
+            {{ trace.itemCode }} · {{ trace.itemName }}
+          </el-descriptions-item>
+          <el-descriptions-item label="生产日期">
+            {{ trace.productionDate || '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="失效日期">
+            {{ trace.expiryDate || '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="收货数量">
+            {{ formatQty(trace.receivedQty) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="发出数量">
+            {{ formatQty(trace.issuedQty) }}
+          </el-descriptions-item>
+          <el-descriptions-item
+            label="净额"
+            :span="2"
+          >
+            <strong>{{ formatQty(trace.netQty) }}</strong>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <el-table
+          :data="trace.movements"
+          class="trace-table"
+        >
+          <el-table-column
+            label="移动号"
+            min-width="160"
+          >
+            <template #default="{ row }">
+              <span class="mono">{{ row.movementNo }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="方向"
+            width="80"
+          >
+            <template #default="{ row }">
+              {{ row.direction === 'IN' ? '入库' : '出库' }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="类型"
+            width="110"
+          >
+            <template #default="{ row }">
+              {{ row.movementType }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="数量"
+            align="right"
+            width="100"
+          >
+            <template #default="{ row }">
+              {{ formatQty(row.qty) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="来源"
+            min-width="170"
+          >
+            <template #default="{ row }">
+              {{ row.sourceType }} #{{ row.sourceId }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="时间"
+            min-width="160"
+          >
+            <template #default="{ row }">
+              {{ formatDateTime(row.occurredAt) }}
+            </template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </div>
+  </el-drawer>
 
   <el-dialog
     v-model="valuationVisible"
@@ -363,5 +497,9 @@ function resetSearch(): void {
 <style scoped>
 .valuation-total {
   margin: 0 0 12px;
+}
+
+.trace-table {
+  margin-top: 16px;
 }
 </style>

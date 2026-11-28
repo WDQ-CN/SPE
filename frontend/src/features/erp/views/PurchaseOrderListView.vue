@@ -25,6 +25,7 @@ import {
   labelOf,
   statusTone,
 } from '@/features/erp/format'
+import { BizError } from '@/shared/error-code'
 import { usePagedList } from '@/shared/composables/usePagedList'
 import type { SupplierSummary } from '@/shared/types/dto'
 
@@ -108,8 +109,30 @@ async function approve(row: PurchaseOrderRow): Promise<void> {
     await approvePurchaseOrder(row.id, row.version)
     ElMessage.success('已审批通过')
     await afterAction(row.id)
-  } catch {
-    // http 拦截器已提示
+  } catch (error) {
+    if (!(error instanceof BizError) || (error.code !== 2412 && error.code !== 2414)) {
+      return
+    }
+    try {
+      const { value } = await ElMessageBox.prompt(
+        '该订单超出可用预算；如确需审批，请填写超预算放行原因',
+        '超预算放行',
+        {
+          inputType: 'textarea',
+          inputValidator: (input) => (input?.trim() ? true : '超预算放行原因不能为空'),
+        },
+      )
+      await approvePurchaseOrder(row.id, row.version, {
+        budgetOverride: true,
+        budgetOverrideReason: value.trim(),
+      })
+      ElMessage.success('已超预算放行')
+      await afterAction(row.id)
+    } catch (caught) {
+      if (caught instanceof BizError) {
+        ElMessage.error(caught.message)
+      }
+    }
   }
 }
 

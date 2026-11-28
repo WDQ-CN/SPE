@@ -28,7 +28,7 @@ import {
 
 // 探针账号约定、控制台监视、登录与菜单定位统一放在 ./support（w5/w6 也用），见那里的注释
 
-test('admin 登录后落首页：菜单二十二项、身份正确、控制台无错误', async ({ page }) => {
+test('admin 登录后落首页：菜单二十四项、身份正确、控制台无错误', async ({ page }) => {
   const console_ = watchConsole(page)
 
   await loginAsAdmin(page)
@@ -37,8 +37,8 @@ test('admin 登录后落首页：菜单二十二项、身份正确、控制台�
   const items = page.locator('.el-menu-item')
   // P2-W4 起多一个「评估模板」；P3-W6 起又多「评估任务」；P4-W6 加「我的审批」「结果报表」；
   // M5 再加「分析看板」「预警」「操作日志」；M6 加「开放 API」；W4 加「整改任务」；
-  // ERP 加主数据、寻源、库存/销售/采购/制造/质量/资产项目/报表中心九项。
-  await expect(items).toHaveCount(22)
+  // ERP 加主数据、寻源、库存/销售/采购/制造/质量/资产项目/财务/治理集成/报表中心十一项。
+  await expect(items).toHaveCount(24)
   await expect(items.nth(0)).toContainText('首页')
   await expect(items.nth(1)).toContainText('供应商')
   await expect(items.nth(2)).toContainText('主数据')
@@ -56,11 +56,13 @@ test('admin 登录后落首页：菜单二十二项、身份正确、控制台�
   await expect(items.nth(14)).toContainText('生产工单')
   await expect(items.nth(15)).toContainText('质量管理')
   await expect(items.nth(16)).toContainText('资产项目')
-  await expect(items.nth(17)).toContainText('报表中心')
-  await expect(items.nth(18)).toContainText('用户管理')
-  await expect(items.nth(19)).toContainText('系统设置')
-  await expect(items.nth(20)).toContainText('操作日志')
-  await expect(items.nth(21)).toContainText('开放 API')
+  await expect(items.nth(17)).toContainText('财务')
+  await expect(items.nth(18)).toContainText('治理与集成')
+  await expect(items.nth(19)).toContainText('报表中心')
+  await expect(items.nth(20)).toContainText('用户管理')
+  await expect(items.nth(21)).toContainText('系统设置')
+  await expect(items.nth(22)).toContainText('操作日志')
+  await expect(items.nth(23)).toContainText('开放 API')
 
   // 「系统管理员」在页头标签和首页信息卡里都会出现，getByText 会因命中多个而报 strict mode violation
   await expect(page.locator('.layout__user .el-tag')).toHaveText('系统管理员')

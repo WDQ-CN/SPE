@@ -13,18 +13,40 @@ export interface LoginPayload {
  * <p>`department` 可能为 null（`sys_user.department` 允许为空），前端据此按「未知部门」展示。
  */
 export interface LoginResult {
-  token: string
+  token: string | null
   name: string
   roles: Role[]
   department: Department | null
+  mfaRequired: boolean
+  challengeToken: string | null
+  challengeExpiresAt: string | null
 }
 
-/**
- * 登录（01 A1 / 02 §4）。
- *
- * <p>失败时**不在这里做任何兜底**：1002/1003 与 2xxx 由 `app/http` 拦截器按「表单级」抛出
- * `BizError`，调用方只负责把 message 显示在表单上（10 §E2、03 §16 的 SEC-5）。
- */
 export function login(payload: LoginPayload): Promise<LoginResult> {
   return http.post<LoginResult>('/auth/login', payload)
+}
+
+export function verifyMfa(challengeToken: string, code: string): Promise<LoginResult> {
+  return http.post<LoginResult>('/auth/mfa/verify', { challengeToken, code })
+}
+
+export interface MfaSetup {
+  secret: string
+  otpauthUri: string
+}
+
+export function getMfaStatus(): Promise<{ enabled: boolean }> {
+  return http.get<{ enabled: boolean }>('/auth/mfa/status')
+}
+
+export function setupMfa(): Promise<MfaSetup> {
+  return http.post<MfaSetup>('/auth/mfa/setup')
+}
+
+export function enableMfa(code: string): Promise<void> {
+  return http.post<void>('/auth/mfa/enable', { code })
+}
+
+export function disableMfa(password: string, code: string): Promise<void> {
+  return http.post<void>('/auth/mfa/disable', { password, code })
 }

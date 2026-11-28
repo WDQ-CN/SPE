@@ -76,8 +76,22 @@ const MENUS: MenuItem[] = [
     roles: ['ADMIN', 'MANAGER'],
     hidden: true,
   },
+  {
+    path: '/manufacturing/mrp',
+    title: 'MRP 计划',
+    roles: ['ADMIN', 'MANAGER'],
+    hidden: true,
+  },
+  {
+    path: '/manufacturing/routings',
+    title: '工作中心与工艺路线',
+    roles: ['ADMIN', 'MANAGER'],
+    hidden: true,
+  },
   { path: '/quality', title: '质量管理', roles: ['ADMIN', 'MANAGER'] },
   { path: '/assets-projects', title: '资产项目', roles: ['ADMIN', 'MANAGER'] },
+  { path: '/finance', title: '财务', roles: ['ADMIN', 'MANAGER'] },
+  { path: '/governance', title: '治理与集成', roles: ['ADMIN', 'MANAGER'] },
   { path: '/report-center', title: '报表中心', roles: ['ADMIN', 'MANAGER'] },
   // 01 §7：用户、系统设置 = 仅 ADMIN
   { path: '/users', title: '用户管理', roles: ['ADMIN'] },

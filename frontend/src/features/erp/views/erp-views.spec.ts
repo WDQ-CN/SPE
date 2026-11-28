@@ -82,12 +82,103 @@ const mocks = vi.hoisted(() => {
     createCustomer: fn(),
     updateCustomer: fn(),
     changeMasterDataStatus: fn(),
+    pageAccountMappings: fn(),
+    createAccountMapping: fn(),
+    updateAccountMapping: fn(),
+    changeAccountMappingStatus: fn(),
+    pagePriceLists: fn(),
+    createPriceList: fn(),
+    updatePriceList: fn(),
+    changePriceListStatus: fn(),
+    listPriceLines: fn(),
+    addPriceLine: fn(),
+    removePriceLine: fn(),
+    pageJournals: fn(),
+    getJournal: fn(),
+    createManualJournal: fn(),
+    reverseJournalEntry: fn(),
+    listFiscalPeriods: fn(),
+    closeFiscalPeriod: fn(),
+    reopenFiscalPeriod: fn(),
+    getTrialBalance: fn(),
+    getBalanceSheet: fn(),
+    getIncomeStatement: fn(),
+    downloadBalanceSheet: fn(),
+    downloadIncomeStatement: fn(),
+    listBudgets: fn(),
+    createBudget: fn(),
+    updateBudget: fn(),
+    closeBudget: fn(),
+    listBankStatements: fn(),
+    getBankStatement: fn(),
+    createBankStatement: fn(),
+    matchBankLine: fn(),
+    unmatchBankLine: fn(),
+    autoMatchBankStatement: fn(),
+    closeBankStatement: fn(),
+    listExpenseClaims: fn(),
+    createExpenseClaim: fn(),
+    submitExpenseClaim: fn(),
+    approveExpenseClaim: fn(),
+    rejectExpenseClaim: fn(),
+    cancelExpenseClaim: fn(),
+    getApReconciliation: fn(),
+    getArReconciliation: fn(),
+    getAssetReconciliation: fn(),
+    getInventoryReconciliation: fn(),
+    pageGlAccounts: fn(),
+    createGlAccount: fn(),
+    updateGlAccount: fn(),
+    changeGlAccountStatus: fn(),
+    pageTaxCodes: fn(),
+    createTaxCode: fn(),
+    updateTaxCode: fn(),
+    changeTaxCodeStatus: fn(),
+    pageCurrencyRates: fn(),
+    createCurrencyRate: fn(),
+    updateCurrencyRate: fn(),
+    changeCurrencyRateStatus: fn(),
+    listUserOptions: fn(),
+    pageWorkflowDefinitions: fn(),
+    getWorkflowDefinition: fn(),
+    createWorkflowDefinition: fn(),
+    activateWorkflowDefinition: fn(),
+    pageWorkflowInstances: fn(),
+    getWorkflowInstance: fn(),
+    startWorkflowInstance: fn(),
+    listWorkflowTasks: fn(),
+    approveWorkflowTask: fn(),
+    rejectWorkflowTask: fn(),
+    pageSubscriptions: fn(),
+    createSubscription: fn(),
+    enableSubscription: fn(),
+    disableSubscription: fn(),
+    pageInboundSources: fn(),
+    createInboundSource: fn(),
+    changeInboundSourceStatus: fn(),
+    pageInboundEvents: fn(),
+    pageOutbox: fn(),
+    dispatchOutbox: fn(),
+    listDeliveries: fn(),
+    listSodRules: fn(),
+    createSodRule: fn(),
+    checkSod: fn(),
+    pageSodExceptions: fn(),
+    requestSodException: fn(),
+    reviewSodException: fn(),
     listAssets: fn(),
     getAsset: fn(),
     createAsset: fn(),
     capitalizeAsset: fn(),
     depreciateAsset: fn(),
     disposeAsset: fn(),
+    pageAssetMaintenance: fn(),
+    createAssetMaintenance: fn(),
+    startAssetMaintenance: fn(),
+    completeAssetMaintenance: fn(),
+    cancelAssetMaintenance: fn(),
+    pageAssetTransfers: fn(),
+    transferAsset: fn(),
     listProjects: fn(),
     getProject: fn(),
     createProject: fn(),
@@ -97,6 +188,9 @@ const mocks = vi.hoisted(() => {
     addProjectWbs: fn(),
     createProjectBudget: fn(),
     approveProjectBudget: fn(),
+    addProjectMilestone: fn(),
+    recognizeProjectMilestone: fn(),
+    recognizeProjectPercentage: fn(),
     listTimesheets: fn(),
     getTimesheet: fn(),
     createTimesheet: fn(),
@@ -143,11 +237,20 @@ const mocks = vi.hoisted(() => {
     listBoms: fn(),
     listInventoryStock: fn(),
     inventoryValuation: fn(),
+    getLotTrace: fn(),
     listSalesOrders: fn(),
     getSalesOrder: fn(),
     createSalesOrder: fn(),
     confirmSalesOrder: fn(),
     cancelSalesOrder: fn(),
+    getSalesOrderAtp: fn(),
+    getSalesOrderPriceCheck: fn(),
+    lookupSalesPrice: fn(),
+    listSalesQuotes: fn(),
+    getSalesQuote: fn(),
+    createSalesQuote: fn(),
+    sendSalesQuote: fn(),
+    acceptSalesQuote: fn(),
     listPurchaseOrders: fn(),
     getPurchaseOrder: fn(),
     approvePurchaseOrder: fn(),
@@ -161,10 +264,29 @@ const mocks = vi.hoisted(() => {
     issueWorkOrder: fn(),
     listWorkOrders: fn(),
     getWorkOrder: fn(),
+    getWorkOrderCost: fn(),
     createWorkOrder: fn(),
     releaseWorkOrder: fn(),
     receiptWorkOrder: fn(),
     closeWorkOrder: fn(),
+    listMrpRuns: fn(),
+    runMrp: fn(),
+    listDemandForecasts: fn(),
+    upsertDemandForecast: fn(),
+    getSopSummary: fn(),
+    getMrpRun: fn(),
+    convertPlannedOrder: fn(),
+    cancelPlannedOrder: fn(),
+    pageWorkCenters: fn(),
+    createWorkCenter: fn(),
+    updateWorkCenter: fn(),
+    changeWorkCenterStatus: fn(),
+    workCenterLoad: fn(),
+    pageRoutings: fn(),
+    getRouting: fn(),
+    createRouting: fn(),
+    activateRouting: fn(),
+    reportWorkOrderOperation: fn(),
     pageInspectionPlans: fn(),
     createInspectionPlan: fn(),
     activateInspectionPlan: fn(),
@@ -178,25 +300,58 @@ const mocks = vi.hoisted(() => {
     listNcrs: fn(),
     createNcr: fn(),
     disposeNcr: fn(),
+    approveNcrDisposition: fn(),
+    rejectNcrDisposition: fn(),
     closeNcr: fn(),
     listCapas: fn(),
     createCapa: fn(),
     verifyCapa: fn(),
     closeCapa: fn(),
+    pageQualityDocuments: fn(),
+    createQualityDocument: fn(),
+    getQualityDocument: fn(),
+    cancelQualityDocument: fn(),
+    downloadQualityDocument: fn(),
+    pageSupplierAudits: fn(),
+    createSupplierAudit: fn(),
+    getSupplierAudit: fn(),
+    startSupplierAudit: fn(),
+    addSupplierAuditFinding: fn(),
+    closeSupplierAuditFinding: fn(),
+    completeSupplierAudit: fn(),
+    cancelSupplierAudit: fn(),
+    pageQualityCosts: fn(),
+    createQualityCost: fn(),
+    pageQualityRecalls: fn(),
+    createQualityRecall: fn(),
+    closeQualityRecall: fn(),
+    cancelQualityRecall: fn(),
     listReportDefinitions: fn(),
     listReportRuns: fn(),
     runReport: fn(),
+    runReportAsync: fn(),
+    retryReportRun: fn(),
     downloadReportRun: fn(),
+    listReportSchedules: fn(),
+    createReportSchedule: fn(),
+    enableReportSchedule: fn(),
+    disableReportSchedule: fn(),
+    deleteReportSchedule: fn(),
   }
 })
 
 vi.mock('@/features/erp/api', () => mocks)
+vi.mock('@/features/user/api', () => ({ listUserOptions: mocks.listUserOptions }))
 
 import InventoryOperationsView from './InventoryOperationsView.vue'
 import InventoryStockView from './InventoryStockView.vue'
 import AssetsProjectsView from './AssetsProjectsView.vue'
+import FinanceView from './FinanceView.vue'
+import GovernanceView from './GovernanceView.vue'
 import BomMaintenanceView from './BomMaintenanceView.vue'
 import MasterDataView from './MasterDataView.vue'
+import MrpView from './MrpView.vue'
+import RoutingMaintenanceView from './RoutingMaintenanceView.vue'
 import SourcingView from './SourcingView.vue'
 import ProcurementExecutionView from './ProcurementExecutionView.vue'
 import SalesExecutionView from './SalesExecutionView.vue'
@@ -216,6 +371,8 @@ const views = [
   ['销售订单', SalesOrderListView],
   ['采购订单', PurchaseOrderListView],
   ['生产工单', WorkOrderListView],
+  ['MRP 计划', MrpView],
+  ['工作中心与工艺路线', RoutingMaintenanceView],
   ['质量管理', QualityCenterView],
   ['报表中心', ReportCenterView],
 ] as const
@@ -245,7 +402,50 @@ beforeEach(() => {
   mocks.pageWarehouses.mockResolvedValue(page)
   mocks.pageItems.mockResolvedValue(page)
   mocks.pageCustomers.mockResolvedValue(page)
+  mocks.pageAccountMappings.mockResolvedValue(page)
+  mocks.pagePriceLists.mockResolvedValue(page)
+  mocks.pageJournals.mockResolvedValue(page)
+  mocks.listFiscalPeriods.mockResolvedValue([])
+  mocks.getBalanceSheet.mockResolvedValue({
+    companyId: 1,
+    asOf: null,
+    assets: [],
+    liabilities: [],
+    equity: [],
+    totalAssets: 0,
+    totalLiabilities: 0,
+    equityAccountTotal: 0,
+    unclosedProfit: 0,
+    totalEquity: 0,
+    balanced: true,
+  })
+  mocks.listBudgets.mockResolvedValue(page)
+  mocks.listExpenseClaims.mockResolvedValue(page)
+  mocks.listBankStatements.mockResolvedValue(page)
+  mocks.getIncomeStatement.mockResolvedValue({
+    companyId: 1,
+    from: null,
+    to: null,
+    revenue: [],
+    expenses: [],
+    totalRevenue: 0,
+    totalExpense: 0,
+    netProfit: 0,
+  })
+  mocks.pageGlAccounts.mockResolvedValue(page)
+  mocks.pageTaxCodes.mockResolvedValue(page)
+  mocks.listUserOptions.mockResolvedValue([])
+  mocks.pageWorkflowDefinitions.mockResolvedValue(page)
+  mocks.pageWorkflowInstances.mockResolvedValue(page)
+  mocks.pageSubscriptions.mockResolvedValue(page)
+  mocks.pageInboundSources.mockResolvedValue(page)
+  mocks.pageInboundEvents.mockResolvedValue(page)
+  mocks.pageOutbox.mockResolvedValue(page)
+  mocks.pageSodExceptions.mockResolvedValue(page)
+  mocks.listSodRules.mockResolvedValue([])
   mocks.listAssets.mockResolvedValue(page)
+  mocks.pageAssetMaintenance.mockResolvedValue(page)
+  mocks.pageAssetTransfers.mockResolvedValue(page)
   mocks.listProjects.mockResolvedValue(page)
   mocks.listTimesheets.mockResolvedValue(page)
   mocks.listRequisitions.mockResolvedValue(page)
@@ -258,8 +458,28 @@ beforeEach(() => {
   mocks.listSalesReturns.mockResolvedValue(page)
   mocks.listInventoryStock.mockResolvedValue(page)
   mocks.listSalesOrders.mockResolvedValue(page)
+  mocks.getSalesOrderPriceCheck.mockResolvedValue({
+    sufficient: true,
+    minMarginRate: 0.1,
+    violations: [],
+  })
+  mocks.lookupSalesPrice.mockResolvedValue({ found: false, price: null })
+  mocks.listSalesQuotes.mockResolvedValue(page)
   mocks.listPurchaseOrders.mockResolvedValue(page)
   mocks.listWorkOrders.mockResolvedValue(page)
+  mocks.listMrpRuns.mockResolvedValue(page)
+  mocks.listDemandForecasts.mockResolvedValue([])
+  mocks.getSopSummary.mockResolvedValue({
+    companyId: 1,
+    period: '2026-11',
+    totalForecast: 0,
+    totalSupply: 0,
+    totalGap: 0,
+    items: [],
+  })
+  mocks.pageWorkCenters.mockResolvedValue(page)
+  mocks.pageRoutings.mockResolvedValue(page)
+  mocks.workCenterLoad.mockResolvedValue([])
   mocks.pageBoms.mockResolvedValue(page)
   mocks.listInspectionOrders.mockResolvedValue(page)
   mocks.pageInspectionPlans.mockResolvedValue(page)
@@ -267,8 +487,13 @@ beforeEach(() => {
   mocks.expiringCertificates.mockResolvedValue([])
   mocks.listNcrs.mockResolvedValue(page)
   mocks.listCapas.mockResolvedValue(page)
+  mocks.pageQualityDocuments.mockResolvedValue(page)
+  mocks.pageSupplierAudits.mockResolvedValue(page)
+  mocks.pageQualityCosts.mockResolvedValue(page)
+  mocks.pageQualityRecalls.mockResolvedValue(page)
   mocks.listReportDefinitions.mockResolvedValue([])
   mocks.listReportRuns.mockResolvedValue(page)
+  mocks.listReportSchedules.mockResolvedValue([])
 })
 
 describe('ERP 首版页面挂载', () => {
@@ -282,7 +507,45 @@ describe('ERP 首版页面挂载', () => {
     if (title === '质量管理') {
       expect(wrapper.text()).toContain('检验计划')
       expect(wrapper.text()).toContain('供应商证书')
+      expect(wrapper.text()).toContain('CoA/CoC')
+      expect(wrapper.text()).toContain('供应商审核')
+      expect(wrapper.text()).toContain('质量成本')
+      expect(wrapper.text()).toContain('召回')
     }
+    wrapper.unmount()
+  })
+
+  it('财务页渲染凭证/报表/期间关账/科目/税码/汇率等页签', async () => {
+    const wrapper = mount(FinanceView, {
+      global: { plugins: [ElementPlus, createPinia(), testRouter] },
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.text()).toContain('财务')
+    expect(wrapper.text()).toContain('会计凭证')
+    expect(wrapper.text()).toContain('财务报表')
+    expect(wrapper.text()).toContain('预算')
+    expect(wrapper.text()).toContain('费用报销')
+    expect(wrapper.text()).toContain('银行对账')
+    expect(wrapper.text()).toContain('期间关账')
+    expect(wrapper.text()).toContain('会计科目')
+    expect(wrapper.text()).toContain('科目映射')
+    expect(wrapper.text()).toContain('税码')
+    expect(wrapper.text()).toContain('汇率')
+    expect(wrapper.text()).toContain('价格表')
+    wrapper.unmount()
+  })
+
+  it('治理与集成页渲染工作流/集成/SoD 三个页签', async () => {
+    const wrapper = mount(GovernanceView, {
+      global: { plugins: [ElementPlus, createPinia(), testRouter] },
+    })
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.text()).toContain('治理与集成')
+    expect(wrapper.text()).toContain('工作流')
+    expect(wrapper.text()).toContain('集成')
+    expect(wrapper.text()).toContain('SoD 治理')
     wrapper.unmount()
   })
 
@@ -339,13 +602,14 @@ describe('ERP 首版页面挂载', () => {
     wrapper.unmount()
   })
 
-  it('销售执行页渲染发货、发票、收款与退货四个页签', async () => {
+  it('销售执行页渲染报价、发货、发票、收款与退货五个页签', async () => {
     const wrapper = mount(SalesExecutionView, {
       global: { plugins: [ElementPlus, createPinia(), testRouter] },
     })
     await flushPromises()
     await flushPromises()
     expect(wrapper.text()).toContain('销售执行')
+    expect(wrapper.text()).toContain('报价')
     expect(wrapper.text()).toContain('发货')
     expect(wrapper.text()).toContain('销售发票')
     expect(wrapper.text()).toContain('收款')

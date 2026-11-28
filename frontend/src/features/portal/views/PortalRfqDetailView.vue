@@ -68,7 +68,7 @@ function buildForms(data: PortalRfqDetail): void {
   for (const line of data.lines) {
     const quoteLine = data.myQuote?.lines.find((item) => item.rfqLineId === line.id)
     forms[line.id] = {
-      unitPrice: quoteLine ? Number(quoteLine.unitPrice) : Number(line.targetPrice ?? 0),
+      unitPrice: quoteLine ? Number(quoteLine.unitPrice) : 0,
       taxRate: quoteLine ? Number(quoteLine.taxRate) : 0.13,
       leadTimeDays: quoteLine?.leadTimeDays ?? null,
       moq: quoteLine?.moq ?? null,
@@ -283,15 +283,6 @@ async function withdraw(): Promise<void> {
         >
           <template #default="{ row }">
             {{ formatQty(row.qty) }} {{ row.uom }}
-          </template>
-        </el-table-column>
-        <el-table-column
-          label="目标价"
-          align="right"
-          width="110"
-        >
-          <template #default="{ row }">
-            {{ row.targetPrice == null ? '—' : formatAmount(row.targetPrice) }}
           </template>
         </el-table-column>
         <el-table-column

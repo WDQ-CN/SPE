@@ -9,7 +9,7 @@ import { canAccess, visibleMenus } from './menu'
  * 「菜单里看不到、但直接输地址就进去了」——手工点界面试不出来，只有把矩阵写成用例才守得住。
  */
 describe('侧边菜单可见性（01 §7）', () => {
-  it('ADMIN 能看到二十二个入口（原 SPE 十三项 + ERP 九项）', () => {
+  it('ADMIN 能看到二十四个入口（原 SPE 十三项 + ERP 十一项）', () => {
     expect(visibleMenus(['ADMIN']).map((menu) => menu.path)).toEqual([
       '/',
       '/suppliers',
@@ -28,6 +28,8 @@ describe('侧边菜单可见性（01 §7）', () => {
       '/manufacturing/work-orders',
       '/quality',
       '/assets-projects',
+      '/finance',
+      '/governance',
       '/report-center',
       '/users',
       '/settings',
@@ -36,7 +38,7 @@ describe('侧边菜单可见性（01 §7）', () => {
     ])
   })
 
-  it('MANAGER 能看到首页、评估入口、整改任务与 ERP 九个入口', () => {
+  it('MANAGER 能看到首页、评估入口、整改任务与 ERP 十一个入口', () => {
     expect(visibleMenus(['MANAGER']).map((menu) => menu.path)).toEqual([
       '/',
       '/suppliers',
@@ -56,6 +58,8 @@ describe('侧边菜单可见性（01 §7）', () => {
       '/manufacturing/work-orders',
       '/quality',
       '/assets-projects',
+      '/finance',
+      '/governance',
       '/report-center',
     ])
   })
@@ -103,6 +107,10 @@ describe('入口级访问判定', () => {
     expect(canAccess('/sales/operations', ['EVALUATOR'])).toBe(false)
     expect(canAccess('/manufacturing/boms', ['MANAGER'])).toBe(true)
     expect(canAccess('/manufacturing/boms', ['VIEWER'])).toBe(false)
+    expect(canAccess('/manufacturing/mrp', ['MANAGER'])).toBe(true)
+    expect(canAccess('/manufacturing/mrp', ['VIEWER'])).toBe(false)
+    expect(canAccess('/manufacturing/routings', ['MANAGER'])).toBe(true)
+    expect(canAccess('/manufacturing/routings', ['VIEWER'])).toBe(false)
   })
 
   it('M5 新入口：分析看板/预警对 VIEWER 开放，操作日志仅 ADMIN', () => {

@@ -188,6 +188,18 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '生产工单' },
       },
       {
+        path: 'manufacturing/mrp',
+        name: 'mrp',
+        component: () => import('@/features/erp/views/MrpView.vue'),
+        meta: { title: 'MRP 计划' },
+      },
+      {
+        path: 'manufacturing/routings',
+        name: 'routings',
+        component: () => import('@/features/erp/views/RoutingMaintenanceView.vue'),
+        meta: { title: '工作中心与工艺路线' },
+      },
+      {
         path: 'assets-projects',
         name: 'assets-projects',
         component: () => import('@/features/erp/views/AssetsProjectsView.vue'),
@@ -198,6 +210,18 @@ const routes: RouteRecordRaw[] = [
         name: 'quality',
         component: () => import('@/features/erp/views/QualityCenterView.vue'),
         meta: { title: '质量管理' },
+      },
+      {
+        path: 'finance',
+        name: 'finance',
+        component: () => import('@/features/erp/views/FinanceView.vue'),
+        meta: { title: '财务' },
+      },
+      {
+        path: 'governance',
+        name: 'governance',
+        component: () => import('@/features/erp/views/GovernanceView.vue'),
+        meta: { title: '治理与集成' },
       },
       {
         path: 'report-center',

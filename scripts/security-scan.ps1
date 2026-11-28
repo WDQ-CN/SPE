@@ -72,6 +72,29 @@ function Fail([string]$text) {
   $script:failures += $text
 }
 
+# trivy 命中 CRITICAL/HIGH 必须让脚本失败，否则「扫描完成」会被误读成「可以收口」。
+# 无命中时 --quiet 可能完全不输出 Total 行，因此“没有 Total”只提示、不判失败；非零退出码才是扫描失败。
+function Report-TrivyFindings([string]$output, [string]$label, [int]$exitCode) {
+  if ($exitCode -ne 0) {
+    Fail "$label 扫描失败（trivy 退出码 $exitCode）"
+    return
+  }
+  $total = 0
+  $matched = $false
+  foreach ($match in [regex]::Matches($output, 'Total:\s*(\d+)')) {
+    $total += [int]$match.Groups[1].Value
+    $matched = $true
+  }
+  if (-not $matched) {
+    Note "  $label 无 Total 行（视为无 CRITICAL/HIGH 命中）"
+    return
+  }
+  Note "  $label CRITICAL/HIGH 命中：$total"
+  if ($total -gt 0) {
+    Fail "$label 命中 CRITICAL/HIGH $total 项，需处置后再收口"
+  }
+}
+
 New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
 Set-Content -Path $reportPath -Value "SPE 供应链漏洞扫描报告`n时间: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`ntrivy 版本: $TrivyVersion" -Encoding UTF8
 
@@ -135,6 +158,7 @@ if (Test-Path $trivy) {
   try {
     Note '  先打包（跳过测试）以产出含全部运行时依赖的 fat jar…'
     & .\mvnw.cmd -o package -DskipTests -q 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "mvn package 失败（退出码 $LASTEXITCODE）" }
     $jar = Get-ChildItem 'target\spe-backend-*.jar' -ErrorAction SilentlyContinue |
       Where-Object { $_.Name -notlike '*sources*' -and $_.Name -notlike '*original*' } |
       Select-Object -First 1
@@ -143,9 +167,10 @@ if (Test-Path $trivy) {
     } else {
       Note "  扫描 $($jar.Name)（$([math]::Round($jar.Length / 1MB, 1)) MB）"
       $out = & $trivy fs --scanners vuln --severity 'CRITICAL,HIGH' --timeout 30m --quiet $jar.FullName 2>&1 | Out-String
+      $trivyExit = $LASTEXITCODE
       ($out -split "`n") | ForEach-Object { Add-Content -Path $reportPath -Value $_ -Encoding UTF8 }
       Write-Host $out
-      if ($out -match 'Total:\s*(\d+)') { Note "  高危及以上命中：$($matches[1])" }
+      Report-TrivyFindings $out '后端依赖' $trivyExit
     }
   } catch {
     Fail "后端依赖扫描失败：$($_.Exception.Message)"
@@ -167,8 +192,10 @@ if ((Test-Path $trivy) -and -not $SkipImages) {
     }
     Note "`n  --- $image ---"
     $out = & $trivy image --scanners vuln --severity 'CRITICAL,HIGH' --timeout 30m --quiet $image 2>&1 | Out-String
+    $trivyExit = $LASTEXITCODE
     ($out -split "`n") | ForEach-Object { Add-Content -Path $reportPath -Value $_ -Encoding UTF8 }
     Write-Host $out
+    Report-TrivyFindings $out $image $trivyExit
   }
 }
 

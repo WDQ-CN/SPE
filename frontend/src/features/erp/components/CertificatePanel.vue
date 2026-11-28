@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessageBox } from 'element-plus'
+import 'element-plus/es/components/message-box/style/css'
 
 import {
   createCertificate,
   pageCertificates,
+  revokeCertificate,
   type CertificateRow,
   type CompanyOption,
   type ItemOption,
@@ -120,6 +123,22 @@ async function submit(): Promise<void> {
     await load(1)
   }
 }
+
+async function revoke(row: CertificateRow): Promise<void> {
+  try {
+    const { value } = await ElMessageBox.prompt('请输入吊销原因', '吊销供应商证书', {
+      inputValidator: (input) => {
+        const text = input.trim()
+        return (text.length > 0 && text.length <= 200) || '原因必填且不超过 200 字'
+      },
+    })
+    await revokeCertificate(row.id, value.trim())
+    ElMessage.success('证书已吊销，该供应商的新采购订单发送将被阻断')
+    await load()
+  } catch {
+    // 取消或接口错误
+  }
+}
 </script>
 
 <template>
@@ -232,11 +251,34 @@ async function submit(): Promise<void> {
         </template>
       </el-table-column>
       <el-table-column
+        label="吊销原因"
+        min-width="160"
+      >
+        <template #default="{ row }">
+          {{ (row as CertificateRow).revokeReason ?? '—' }}
+        </template>
+      </el-table-column>
+      <el-table-column
         label="登记时间"
         min-width="160"
       >
         <template #default="{ row }">
           {{ formatDateTime((row as CertificateRow).validFrom) }}
+        </template>
+      </el-table-column>
+      <el-table-column
+        label="操作"
+        width="90"
+        align="right"
+      >
+        <template #default="{ row }">
+          <el-button
+            v-if="(row as CertificateRow).status === 'VALID'"
+            link
+            @click="revoke(row as CertificateRow)"
+          >
+            吊销
+          </el-button>
         </template>
       </el-table-column>
     </el-table>

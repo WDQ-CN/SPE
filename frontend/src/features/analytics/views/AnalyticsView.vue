@@ -6,9 +6,11 @@ import {
   getAnalyticsRanking,
   getAnalyticsTrend,
   getGradeDistribution,
+  getSupplierScorecards,
   listAnalyticsPeriods,
   listAnalyticsSuppliers,
 } from '@/features/analytics/api'
+import { listCompanies, type CompanyOption } from '@/features/erp/api'
 import AnalyticsChart from '@/features/analytics/components/AnalyticsChart.vue'
 import { compareOption, gradeOption, periodLabel, trendOption } from '@/features/analytics/charts'
 import { useAsyncData } from '@/shared/composables/useAsyncData'
@@ -21,6 +23,7 @@ import type {
   AnalyticsRanking,
   AnalyticsSupplierOption,
   AnalyticsTrend,
+  SupplierScorecards,
 } from '@/shared/types/dto'
 
 /**
@@ -34,6 +37,8 @@ const category = ref('')
 const grade = ref('')
 const trendSupplierId = ref<number | null>(null)
 const compareIds = ref<number[]>([])
+const companies = ref<CompanyOption[]>([])
+const scorecardCompanyId = ref<number | null>(null)
 
 // 四个数据源各自走 useAsyncData：迟到响应由序号栅栏统一拦截，页面不再各写一套 seq + try/catch
 const {
@@ -155,6 +160,27 @@ const {
 )
 const compare = computed(() => compareData.value)
 
+const {
+  data: scorecardData,
+  loading: scorecardLoading,
+  error: scorecardError,
+  run: loadScorecards,
+} = useAsyncData(
+  async () => {
+    const period = selectedPeriod.value
+    const companyId = scorecardCompanyId.value
+    if (!period || !companyId) {
+      return null
+    }
+    return await getSupplierScorecards(companyId, {
+      year: period.year,
+      quarter: period.quarter,
+    })
+  },
+  null as SupplierScorecards | null,
+)
+const scorecards = computed(() => scorecardData.value)
+
 const gradeChart = computed(() =>
   gradeCounts.value.length > 0 ? gradeOption(gradeCounts.value) : null,
 )
@@ -169,7 +195,15 @@ function keyOf(period: AnalyticsPeriod): string {
   return `${period.year}-${period.quarter}`
 }
 
-onMounted(loadBase)
+onMounted(async () => {
+  await loadBase()
+  try {
+    companies.value = await listCompanies()
+    scorecardCompanyId.value = companies.value[0]?.id ?? null
+  } catch {
+    companies.value = []
+  }
+})
 // loadBase 的 onSuccess 写入 periodKey/trendSupplierId 后，下面的 watcher 会各自发起首次加载；
 // 这里不再显式调用一遍，避免首次进入重复请求排行/趋势（03 §44 的 M5R-07）。
 
@@ -182,6 +216,7 @@ watch(periodKey, () => {
 watch([category, grade], () => void loadRanking())
 watch(trendSupplierId, () => void loadTrend())
 watch(compareIds, () => void loadCompare(), { deep: true })
+watch([periodKey, scorecardCompanyId], () => void loadScorecards())
 
 function deltaText(value: number | null): string {
   if (value == null) {
@@ -485,6 +520,104 @@ function deltaClass(value: number | null): string {
         v-else
         description="所选供应商在该周期没有生效结果（或尚未选择）"
       />
+    </SectionCard>
+
+    <SectionCard title="供应商 scorecard">
+      <template #actions>
+        <el-select
+          v-model="scorecardCompanyId"
+          placeholder="选择公司"
+          class="analytics__supplier"
+        >
+          <el-option
+            v-for="item in companies"
+            :key="item.id"
+            :label="`${item.code} ${item.name}`"
+            :value="item.id"
+          />
+        </el-select>
+      </template>
+      <el-alert
+        v-if="scorecardError"
+        type="error"
+        :title="scorecardError"
+        :closable="false"
+        show-icon
+      />
+      <el-table
+        v-else
+        v-loading="scorecardLoading"
+        :data="scorecards?.rows ?? []"
+      >
+        <el-table-column
+          label="供应商"
+          min-width="180"
+        >
+          <template #default="{ row }">
+            <span class="analytics-supplier-name">{{ row.supplierName }}</span>
+            <span class="analytics-supplier-code">{{ row.supplierCode }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="绩效"
+          width="100"
+          align="right"
+        >
+          <template #default="{ row }">
+            {{ row.performanceScore ?? '—' }} / {{ row.performanceGrade ?? '—' }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="质量"
+          width="150"
+          align="right"
+        >
+          <template #default="{ row }">
+            {{ row.qualityScore ?? '—' }}
+            <small>(合格 {{ row.inspectionPassRate ?? '—' }}%，NCR {{ row.ncrCount }}/未闭 {{ row.openNcrCount }})</small>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="交付"
+          width="120"
+          align="right"
+        >
+          <template #default="{ row }">
+            {{ row.deliveryRate ?? '—' }}%
+            <small>({{ row.poCount }} 单)</small>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="综合"
+          width="100"
+          align="right"
+        >
+          <template #default="{ row }">
+            <strong>{{ row.compositeScore ?? '—' }}</strong>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="风险"
+          width="100"
+        >
+          <template #default="{ row }">
+            <el-tag
+              :type="
+                row.riskLevel === 'HIGH'
+                  ? 'danger'
+                  : row.riskLevel === 'MEDIUM'
+                    ? 'warning'
+                    : 'success'
+              "
+            >
+              {{ row.riskLevel }}
+            </el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+      <p class="section-note">
+        绩效 50% + 质量 30% + 交付 20%；缺失维度按可用权重归一，质量已扣未关闭 NCR 罚分。
+      </p>
     </SectionCard>
   </template>
 </template>

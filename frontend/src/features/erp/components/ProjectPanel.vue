@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/message-box/style/css'
 
 import {
   activateProject,
+  addProjectMilestone,
   addProjectWbs,
   approveProject,
   approveProjectBudget,
@@ -13,13 +14,18 @@ import {
   createProjectBudget,
   getProject,
   listProjects,
+  recognizeProjectMilestone,
+  recognizeProjectPercentage,
   type CompanyOption,
   type CustomerOption,
   type ProjectBudget,
   type ProjectDetail,
+  type ProjectMilestone,
   type ProjectRow,
 } from '@/features/erp/api'
+import { BizError } from '@/shared/error-code'
 import {
+  MILESTONE_STATUS_LABEL,
   PROJECT_BUDGET_STATUS_LABEL,
   PROJECT_STATUS_LABEL,
   WBS_STATUS_LABEL,
@@ -110,6 +116,7 @@ const form = reactive<{
   customerId: number | undefined
   name: string
   currency: string
+  contractAmount: number | null
   defaultLaborRate: number | null
   startDate: string
   endDate: string
@@ -118,6 +125,7 @@ const form = reactive<{
   customerId: undefined,
   name: '',
   currency: 'CNY',
+  contractAmount: null,
   defaultLaborRate: null,
   startDate: '',
   endDate: '',
@@ -131,6 +139,7 @@ function openCreate(): void {
   form.name = ''
   form.currency =
     props.companies.find((company) => company.id === form.companyId)?.baseCurrency ?? 'CNY'
+  form.contractAmount = null
   form.defaultLaborRate = null
   form.startDate = ''
   form.endDate = ''
@@ -158,6 +167,7 @@ async function submit(): Promise<void> {
       customerId: form.customerId ?? null,
       name: form.name.trim(),
       currency: form.currency.trim().toUpperCase(),
+      contractAmount: form.contractAmount,
       defaultLaborRate: form.defaultLaborRate,
       startDate: form.startDate || null,
       endDate: form.endDate || null,
@@ -293,6 +303,101 @@ async function approveBudget(budget: ProjectBudget): Promise<void> {
     await approveProjectBudget(budget.id)
     ElMessage.success('预算已批准')
     await refreshDetail(detail.value.id)
+  } catch {
+    // http 拦截器已提示
+  }
+}
+
+// ---- 收入里程碑 ----
+
+const milestoneVisible = ref(false)
+const milestoneSaving = ref(false)
+const milestoneError = ref('')
+const milestoneForm = reactive<{ projectId: number; name: string; amount: number | null }>({
+  projectId: 0,
+  name: '',
+  amount: null,
+})
+
+function openMilestone(): void {
+  if (!detail.value) {
+    return
+  }
+  milestoneForm.projectId = detail.value.id
+  milestoneForm.name = ''
+  milestoneForm.amount = null
+  milestoneError.value = ''
+  milestoneVisible.value = true
+}
+
+async function submitMilestone(): Promise<void> {
+  if (!milestoneForm.name.trim() || !milestoneForm.amount || milestoneForm.amount <= 0) {
+    milestoneError.value = '请填写里程碑名称与大于 0 的金额'
+    return
+  }
+  milestoneSaving.value = true
+  milestoneError.value = ''
+  try {
+    detail.value = await addProjectMilestone(milestoneForm.projectId, {
+      name: milestoneForm.name.trim(),
+      amount: milestoneForm.amount,
+    })
+    milestoneVisible.value = false
+    ElMessage.success('里程碑已新增')
+  } catch (caught) {
+    milestoneError.value = caught instanceof Error ? caught.message : '里程碑新增失败'
+  } finally {
+    milestoneSaving.value = false
+  }
+}
+
+const completionRate = computed(() => {
+  if (!detail.value || !detail.value.budgetAmount) {
+    return 0
+  }
+  return Math.min(detail.value.actualCost / detail.value.budgetAmount, 1)
+})
+
+async function recognizePercentage(): Promise<void> {
+  if (!detail.value) {
+    return
+  }
+  const percent = (completionRate.value * 100).toFixed(2)
+  const confirmed = await ElMessageBox.confirm(
+    `按当前实际成本/批准预算的完工进度 ${percent}% 确认收入差额吗？确认后生成应收/收入凭证。`,
+    '完工百分比收入',
+    { type: 'warning' },
+  ).catch(() => false)
+  if (confirmed === false) {
+    return
+  }
+  try {
+    detail.value = await recognizeProjectPercentage(detail.value.id)
+    ElMessage.success('完工进度收入已确认')
+    await load()
+  } catch (caught) {
+    if (caught instanceof BizError) {
+      ElMessage.error(caught.message)
+    }
+  }
+}
+
+async function recognizeMilestone(milestone: ProjectMilestone): Promise<void> {
+  if (!detail.value) {
+    return
+  }
+  const confirmed = await ElMessageBox.confirm(
+    `确认里程碑「${milestone.name}」收入 ${formatAmount(milestone.amount, detail.value.currency)} 吗？确认后生成应收/收入凭证。`,
+    '收入确认',
+    { type: 'warning' },
+  ).catch(() => false)
+  if (confirmed === false) {
+    return
+  }
+  try {
+    detail.value = await recognizeProjectMilestone(detail.value.id, milestone.id)
+    ElMessage.success('收入已确认')
+    await load()
   } catch {
     // http 拦截器已提示
   }
@@ -473,13 +578,106 @@ async function approveBudget(budget: ProjectBudget): Promise<void> {
           <el-descriptions-item label="预算">
             {{ formatAmount(detail.budgetAmount, detail.currency) }}
           </el-descriptions-item>
+          <el-descriptions-item label="合同金额">
+            {{ formatAmount(detail.contractAmount, detail.currency) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="已确认收入">
+            {{ formatAmount(detail.revenueRecognized, detail.currency) }}
+          </el-descriptions-item>
           <el-descriptions-item label="实际成本">
             {{ formatAmount(detail.actualCost, detail.currency) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="完工进度">
+            {{ (completionRate * 100).toFixed(2) }}%
           </el-descriptions-item>
           <el-descriptions-item label="人工费率">
             {{ formatAmount(detail.defaultLaborRate) }}
           </el-descriptions-item>
         </el-descriptions>
+
+        <div class="detail-head">
+          <h3 class="detail-title">
+            收入里程碑
+          </h3>
+          <div>
+            <el-button
+              v-if="detail.status === 'ACTIVE'"
+              link
+              type="primary"
+              @click="recognizePercentage"
+            >
+              按完工进度确认收入
+            </el-button>
+            <el-button
+              v-if="detail.status !== 'CLOSED'"
+              link
+              @click="openMilestone"
+            >
+              新增里程碑
+            </el-button>
+          </div>
+        </div>
+        <el-table
+          :data="detail.milestones || []"
+          class="table-list"
+          empty-text="尚无里程碑"
+        >
+          <el-table-column
+            prop="seqNo"
+            label="#"
+            width="50"
+          />
+          <el-table-column
+            prop="name"
+            label="名称"
+            min-width="180"
+          />
+          <el-table-column
+            label="金额"
+            align="right"
+            width="130"
+          >
+            <template #default="{ row }">
+              {{ formatAmount(row.amount, detail.currency) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="状态"
+            width="110"
+          >
+            <template #default="{ row }">
+              <span
+                class="status-mark"
+                :class="statusTone(row.status)"
+              >
+                {{ labelOf(MILESTONE_STATUS_LABEL, row.status) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="确认时间"
+            min-width="160"
+          >
+            <template #default="{ row }">
+              {{ formatDateTime(row.recognizedAt) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="操作"
+            width="100"
+            align="right"
+          >
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status === 'PLANNED' && detail.status === 'ACTIVE'"
+                link
+                @click="recognizeMilestone(row as ProjectMilestone)"
+              >
+                确认收入
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
 
         <div class="detail-head">
           <h3 class="detail-title">
@@ -646,6 +844,15 @@ async function approveBudget(budget: ProjectBudget): Promise<void> {
             maxlength="3"
           />
         </el-form-item>
+        <el-form-item label="合同金额">
+          <el-input-number
+            v-model="form.contractAmount"
+            :min="0"
+            :precision="4"
+            :controls="false"
+            class="line-number"
+          />
+        </el-form-item>
         <el-form-item label="人工费率">
           <el-input-number
             v-model="form.defaultLaborRate"
@@ -683,6 +890,50 @@ async function approveBudget(budget: ProjectBudget): Promise<void> {
         @click="submit"
       >
         创建项目
+      </el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog
+    v-model="milestoneVisible"
+    title="新增收入里程碑"
+    width="480px"
+  >
+    <el-alert
+      v-if="milestoneError"
+      class="page-alert"
+      type="error"
+      :title="milestoneError"
+      :closable="false"
+      show-icon
+    />
+    <el-form label-width="84px">
+      <el-form-item label="名称">
+        <el-input
+          v-model="milestoneForm.name"
+          maxlength="200"
+        />
+      </el-form-item>
+      <el-form-item label="确认金额">
+        <el-input-number
+          v-model="milestoneForm.amount"
+          :min="0.01"
+          :precision="4"
+          :controls="false"
+          class="line-number"
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="milestoneVisible = false">
+        取消
+      </el-button>
+      <el-button
+        type="primary"
+        :loading="milestoneSaving"
+        @click="submitMilestone"
+      >
+        保存
       </el-button>
     </template>
   </el-dialog>

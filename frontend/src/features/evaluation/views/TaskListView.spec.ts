@@ -3,6 +3,9 @@ import ElementPlus, { ElOption, ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+// 组件挂载含大量 Element Plus 子组件，全量并行运行时单例可超过默认 5s；只放宽本文件。
+vi.setConfig({ testTimeout: 15000 })
+
 /**
  * 建任务弹窗里两处容易被"看起来对"骗过去的逻辑：
  * 1. **模板切换的迟到响应**不得覆盖新选择（03 §41.2 的 P1-17）——慢网下先选 A 再选 B，

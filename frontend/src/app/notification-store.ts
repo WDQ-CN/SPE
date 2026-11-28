@@ -17,18 +17,29 @@ export const useNotificationStore = defineStore('notification', () => {
   /** 未读数 = 顶部角标显示的数（W6.2 判据：角标数 = 未读数） */
   const unread = ref(0)
   const loading = ref(false)
+  /**
+   * 请求代际：登出/换账号时 clear() 递增，迟到响应据此丢弃。
+   * 只有 loading 互斥不够——clear 会释放 loading，旧请求仍可能在稍后把上一个账号的未读数写回。
+   */
+  let generation = 0
 
   async function refresh(): Promise<void> {
     if (loading.value) {
       return
     }
+    const current = generation
     loading.value = true
     try {
-      unread.value = await getUnreadCount()
+      const value = await getUnreadCount()
+      if (current === generation) {
+        unread.value = value
+      }
     } catch {
       // 保持上一次的未读数（见类注释）
     } finally {
-      loading.value = false
+      if (current === generation) {
+        loading.value = false
+      }
     }
   }
 
@@ -38,9 +49,11 @@ export const useNotificationStore = defineStore('notification', () => {
     unread.value = 0
   }
 
-  /** 退出登录时清空，避免下一个账号看到上一个人的角标 */
+  /** 退出登录/401 时清空，避免下一个账号看到上一个人的角标；同时让在飞刷新作废 */
   function clear(): void {
+    generation += 1
     unread.value = 0
+    loading.value = false
   }
 
   return { unread, loading, refresh, readAll, clear }

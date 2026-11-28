@@ -213,6 +213,16 @@ export async function portalLogout(): Promise<void> {
   }
 }
 
+export function changePortalPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  return http.post<void>('/supplier-portal/auth/change-password', {
+    currentPassword,
+    newPassword,
+  })
+}
+
 export function acceptInvitation(
   token: string,
   loginName: string,
@@ -270,6 +280,7 @@ export interface PortalAuctionDetail {
 
 export interface PortalAuctionState {
   status: string
+  lotId: number
   serverTime: string
   endAt: string
   remainingMs: number
@@ -346,6 +357,19 @@ export function getPortalAuctionBids(id: number): Promise<PortalBid[]> {
 
 export function getPortalAuctionResult(id: number): Promise<PortalAuctionResult> {
   return http.get<PortalAuctionResult>(`/supplier-portal/auctions/${id}/result`)
+}
+
+export interface PortalStreamToken {
+  token: string
+  expiresAt: string
+}
+
+export function requestPortalStreamToken(id: number): Promise<PortalStreamToken> {
+  return http.post<PortalStreamToken>(`/supplier-portal/auctions/${id}/stream-token`)
+}
+
+export function portalAuctionStreamUrl(id: number, token: string): string {
+  return `/api/supplier-portal/auctions/${id}/stream?token=${encodeURIComponent(token)}`
 }
 
 export function submitPortalBid(

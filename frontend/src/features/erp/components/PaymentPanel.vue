@@ -292,6 +292,24 @@ async function submit(): Promise<void> {
         </template>
       </el-table-column>
       <el-table-column
+        label="本位币"
+        align="right"
+        min-width="120"
+      >
+        <template #default="{ row }">
+          {{ formatAmount((row as PaymentRow).baseAmount) }}
+        </template>
+      </el-table-column>
+      <el-table-column
+        label="汇兑损益"
+        align="right"
+        min-width="110"
+      >
+        <template #default="{ row }">
+          {{ (row as PaymentRow).fxGainLoss ? formatAmount((row as PaymentRow).fxGainLoss) : '—' }}
+        </template>
+      </el-table-column>
+      <el-table-column
         label="状态"
         width="110"
       >
@@ -376,6 +394,19 @@ async function submit(): Promise<void> {
           </el-descriptions-item>
           <el-descriptions-item label="金额">
             {{ formatAmount(detail.amount, detail.currency) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="本位币金额">
+            {{ formatAmount(detail.baseAmount) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="发票汇率">
+            {{ Number(detail.exchangeRate).toFixed(6) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="付款汇率 / 银行本位币">
+            {{ detail.paymentExchangeRate ? Number(detail.paymentExchangeRate).toFixed(6) : '—' }}
+            / {{ detail.bankBaseAmount == null ? '—' : formatAmount(detail.bankBaseAmount) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="汇兑损益">
+            {{ detail.fxGainLoss ? formatAmount(detail.fxGainLoss) : '—' }}
           </el-descriptions-item>
           <el-descriptions-item label="申请时间">
             {{ formatDateTime(detail.createdAt) }}

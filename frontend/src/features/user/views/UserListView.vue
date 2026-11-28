@@ -11,8 +11,17 @@ import {
   listUsers,
   resetUserPassword,
   updateUser,
+  updateUserDataScope,
   type CreateUserPayload,
 } from '@/features/user/api'
+import {
+  listCompanies,
+  listPlants,
+  listWarehouses,
+  type CompanyOption,
+  type PlantOption,
+  type WarehouseOption,
+} from '@/features/erp/api'
 import { usePagedList } from '@/shared/composables/usePagedList'
 import { useSubmit } from '@/shared/composables/useSubmit'
 import {
@@ -22,7 +31,7 @@ import {
   ROLE_OPTIONS,
   USER_STATUS_LABEL,
 } from '@/shared/labels'
-import type { UserSummary } from '@/shared/types/dto'
+import type { DataScopeType, UserSummary } from '@/shared/types/dto'
 
 const { rows, total, page, size, loading, error, load } = usePagedList<UserSummary>(
   (targetPage, pageSize) => listUsers({ page: targetPage, size: pageSize }),
@@ -174,6 +183,122 @@ async function submitReset(): Promise<void> {
     ElMessage.success(`已重置「${target.name}」的口令`)
   }
 }
+
+// ---- 数据范围（docs/erp/41 SEC-003）----
+const DATA_SCOPE_LABEL: Record<DataScopeType, string> = {
+  ALL: '全部',
+  COMPANY: '公司',
+  PLANT: '工厂',
+  WAREHOUSE: '仓库',
+}
+const DATA_SCOPE_OPTIONS: DataScopeType[] = ['ALL', 'COMPANY', 'PLANT', 'WAREHOUSE']
+
+function scopeText(row: UserSummary): string {
+  if (row.dataScope === 'ALL') {
+    return '全部'
+  }
+  const ids = [row.dataCompanyId, row.dataPlantId, row.dataWarehouseId].filter(
+    (value): value is number => value != null,
+  )
+  return `${DATA_SCOPE_LABEL[row.dataScope]} #${ids.join('/')}`
+}
+
+const scopeVisible = ref(false)
+const scopeTarget = ref<UserSummary | null>(null)
+const scopeForm = reactive<{
+  type: DataScopeType
+  companyId: number | undefined
+  plantId: number | undefined
+  warehouseId: number | undefined
+}>({ type: 'ALL', companyId: undefined, plantId: undefined, warehouseId: undefined })
+const companies = ref<CompanyOption[]>([])
+const plants = ref<PlantOption[]>([])
+const warehouses = ref<WarehouseOption[]>([])
+const {
+  submitting: scopeSaving,
+  errorMessage: scopeError,
+  run: runScope,
+  clearError: clearScopeError,
+} = useSubmit()
+
+async function openScope(row: UserSummary): Promise<void> {
+  scopeTarget.value = row
+  scopeForm.type = row.dataScope
+  scopeForm.companyId = row.dataCompanyId ?? undefined
+  scopeForm.plantId = row.dataPlantId ?? undefined
+  scopeForm.warehouseId = row.dataWarehouseId ?? undefined
+  clearScopeError()
+  scopeVisible.value = true
+  try {
+    companies.value = await listCompanies()
+    plants.value = scopeForm.companyId ? await listPlants(scopeForm.companyId) : []
+    warehouses.value = scopeForm.plantId ? await listWarehouses(scopeForm.plantId) : []
+  } catch {
+    // http 拦截器已提示
+  }
+}
+
+async function scopeCompanyChanged(): Promise<void> {
+  scopeForm.plantId = undefined
+  scopeForm.warehouseId = undefined
+  warehouses.value = []
+  plants.value = []
+  if (scopeForm.companyId) {
+    try {
+      plants.value = await listPlants(scopeForm.companyId)
+    } catch {
+      // http 拦截器已提示
+    }
+  }
+}
+
+async function scopePlantChanged(): Promise<void> {
+  scopeForm.warehouseId = undefined
+  warehouses.value = []
+  if (scopeForm.plantId) {
+    try {
+      warehouses.value = await listWarehouses(scopeForm.plantId)
+    } catch {
+      // http 拦截器已提示
+    }
+  }
+}
+
+async function submitScope(): Promise<void> {
+  const target = scopeTarget.value
+  if (!target) {
+    return
+  }
+  if (scopeForm.type !== 'ALL' && !scopeForm.companyId) {
+    ElMessage.warning('请选择公司')
+    return
+  }
+  if ((scopeForm.type === 'PLANT' || scopeForm.type === 'WAREHOUSE') && !scopeForm.plantId) {
+    ElMessage.warning('请选择工厂')
+    return
+  }
+  if (scopeForm.type === 'WAREHOUSE' && !scopeForm.warehouseId) {
+    ElMessage.warning('请选择仓库')
+    return
+  }
+  const ok = await runScope(async () => {
+    await updateUserDataScope(target.id, {
+      type: scopeForm.type,
+      companyId: scopeForm.type === 'ALL' ? null : (scopeForm.companyId ?? null),
+      plantId:
+        scopeForm.type === 'PLANT' || scopeForm.type === 'WAREHOUSE'
+          ? (scopeForm.plantId ?? null)
+          : null,
+      warehouseId: scopeForm.type === 'WAREHOUSE' ? (scopeForm.warehouseId ?? null) : null,
+      version: target.version,
+    })
+  })
+  if (ok) {
+    scopeVisible.value = false
+    ElMessage.success(`已更新「${target.name}」的数据范围`)
+    await load()
+  }
+}
 </script>
 
 <template>
@@ -247,6 +372,14 @@ async function submitReset(): Promise<void> {
         </template>
       </el-table-column>
       <el-table-column
+        label="数据范围"
+        min-width="130"
+      >
+        <template #default="{ row }">
+          {{ scopeText(row as UserSummary) }}
+        </template>
+      </el-table-column>
+      <el-table-column
         label="状态"
         width="90"
       >
@@ -261,7 +394,7 @@ async function submitReset(): Promise<void> {
       </el-table-column>
       <el-table-column
         label="操作"
-        width="240"
+        width="310"
         align="right"
         fixed="right"
       >
@@ -271,6 +404,13 @@ async function submitReset(): Promise<void> {
             @click="openDialog(row as UserSummary)"
           >
             编辑
+          </el-button>
+          <el-button
+            link
+            :disabled="(row as UserSummary).role === 'ADMIN'"
+            @click="openScope(row as UserSummary)"
+          >
+            数据范围
           </el-button>
           <el-button
             link
@@ -441,6 +581,107 @@ async function submitReset(): Promise<void> {
           @click="submitReset"
         >
           确定
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 数据范围 -->
+    <el-dialog
+      v-model="scopeVisible"
+      title="数据范围授权"
+      width="520px"
+    >
+      <el-alert
+        v-if="scopeError"
+        class="page__error"
+        type="error"
+        :title="scopeError"
+        :closable="false"
+        show-icon
+      />
+      <p class="page__hint">
+        将限制「{{ scopeTarget?.name }}」在报表、导出与周期调度中可见的公司/工厂/仓库；
+        管理员固定为全部。
+      </p>
+      <el-form label-width="88px">
+        <el-form-item label="范围类型">
+          <el-select
+            v-model="scopeForm.type"
+            aria-label="数据范围类型"
+            @change="scopeCompanyChanged"
+          >
+            <el-option
+              v-for="type in DATA_SCOPE_OPTIONS"
+              :key="type"
+              :label="DATA_SCOPE_LABEL[type]"
+              :value="type"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          v-if="scopeForm.type !== 'ALL'"
+          label="公司"
+        >
+          <el-select
+            v-model="scopeForm.companyId"
+            placeholder="选择公司"
+            filterable
+            @change="scopeCompanyChanged"
+          >
+            <el-option
+              v-for="company in companies"
+              :key="company.id"
+              :label="`${company.code} · ${company.name}`"
+              :value="company.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          v-if="scopeForm.type === 'PLANT' || scopeForm.type === 'WAREHOUSE'"
+          label="工厂"
+        >
+          <el-select
+            v-model="scopeForm.plantId"
+            placeholder="选择工厂"
+            filterable
+            @change="scopePlantChanged"
+          >
+            <el-option
+              v-for="plant in plants"
+              :key="plant.id"
+              :label="`${plant.code} · ${plant.name}`"
+              :value="plant.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          v-if="scopeForm.type === 'WAREHOUSE'"
+          label="仓库"
+        >
+          <el-select
+            v-model="scopeForm.warehouseId"
+            placeholder="选择仓库"
+            filterable
+          >
+            <el-option
+              v-for="warehouse in warehouses"
+              :key="warehouse.id"
+              :label="`${warehouse.code} · ${warehouse.name}`"
+              :value="warehouse.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="scopeVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="scopeSaving"
+          @click="submitScope"
+        >
+          保存
         </el-button>
       </template>
     </el-dialog>

@@ -16,6 +16,7 @@ import {
 import ReceiptPanel from '@/features/erp/components/ReceiptPanel.vue'
 import ReturnPanel from '@/features/erp/components/ReturnPanel.vue'
 import SalesInvoicePanel from '@/features/erp/components/SalesInvoicePanel.vue'
+import SalesQuotePanel from '@/features/erp/components/SalesQuotePanel.vue'
 import ShipmentPanel from '@/features/erp/components/ShipmentPanel.vue'
 
 const companies = ref<CompanyOption[]>([])
@@ -58,7 +59,7 @@ onMounted(() => void loadOptions())
   <PageHeader
     eyebrow="ERP / ORDER TO CASH"
     title="销售执行"
-    description="按订单剩余量发货、开票；客户收款核销发票；退货回库并生成贷项"
+    description="报价转订单；按订单剩余量发货、开票；客户收款核销发票；退货回库并生成贷项"
   >
     <template #actions>
       <RouterLink
@@ -96,6 +97,16 @@ onMounted(() => void loadOptions())
     v-else-if="optionsReady"
     class="operations-tabs"
   >
+    <el-tab-pane
+      label="报价"
+      lazy
+    >
+      <SalesQuotePanel
+        :companies="companies"
+        :customers="customers"
+        :items="items"
+      />
+    </el-tab-pane>
     <el-tab-pane
       label="发货"
       lazy

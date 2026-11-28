@@ -67,4 +67,24 @@ describe('通知角标状态（W6.2）', () => {
     store.clear()
     expect(store.unread).toBe(0)
   })
+
+  it('清空后迟到的刷新响应不得把旧账号未读数写回，且新会话可立即再刷新', async () => {
+    let resolveUnread: (value: number) => void = () => {}
+    mockedUnread.mockReturnValue(
+      new Promise<number>((resolve) => {
+        resolveUnread = resolve
+      }),
+    )
+    const store = useNotificationStore()
+    const pending = store.refresh()
+    // 登出/401：清空并让在飞请求作废
+    store.clear()
+    resolveUnread(9)
+    await pending
+    expect(store.unread).toBe(0)
+
+    mockedUnread.mockResolvedValue(2)
+    await store.refresh()
+    expect(store.unread).toBe(2)
+  })
 })

@@ -140,6 +140,23 @@ export async function installVisualMocks(page: Page): Promise<void> {
     }
 
     if (pathname === '/api/analytics/periods') return reply([{ year: 2026, quarter: 3 }, { year: 2026, quarter: 2 }])
+    if (pathname === '/api/masterdata/companies') {
+      return reply(pageResult([
+        { id: 1, code: 'DEMO-CO', name: '演示制造有限公司', baseCurrency: 'CNY', country: 'CN' },
+        { id: 2, code: 'DEMO-CO2', name: '演示贸易有限公司', baseCurrency: 'CNY', country: 'CN' },
+      ]))
+    }
+    if (pathname === '/api/analytics/supplier-scorecards') {
+      return reply({
+        year: 2026, quarter: 3, companyId: 1,
+        rows: [
+          { supplierId: 1, supplierCode: 'DEMO-001', supplierName: '华东精密制造', category: '结构件', performanceScore: 88.65, performanceGrade: 'B', qualityScore: 90, inspectionCount: 12, inspectionPassRate: 92, ncrCount: 2, openNcrCount: 0, deliveryScore: 94, poCount: 18, deliveryRate: 94.4, compositeScore: 90.2, riskLevel: 'LOW' },
+          { supplierId: 2, supplierCode: 'DEMO-002', supplierName: '南方电子科技', category: '电子件', performanceScore: 91.2, performanceGrade: 'A', qualityScore: 84, inspectionCount: 10, inspectionPassRate: 90, ncrCount: 3, openNcrCount: 1, deliveryScore: 88, poCount: 15, deliveryRate: 88, compositeScore: 88.5, riskLevel: 'LOW' },
+          { supplierId: 3, supplierCode: 'DEMO-003', supplierName: '西部新材料', category: '原材料', performanceScore: 76.4, performanceGrade: 'C', qualityScore: 62, inspectionCount: 8, inspectionPassRate: 75, ncrCount: 4, openNcrCount: 2, deliveryScore: 70, poCount: 10, deliveryRate: 70, compositeScore: 71.2, riskLevel: 'MEDIUM' },
+          { supplierId: 4, supplierCode: 'DEMO-004', supplierName: '北方物流服务', category: '物流', performanceScore: 55, performanceGrade: 'D', qualityScore: 50, inspectionCount: 4, inspectionPassRate: 50, ncrCount: 3, openNcrCount: 2, deliveryScore: 55, poCount: 8, deliveryRate: 55, compositeScore: 53.5, riskLevel: 'HIGH' },
+        ],
+      })
+    }
     if (pathname === '/api/analytics/suppliers') {
       return reply(rankingRows.map((row) => ({ id: row.supplierId, code: row.supplierCode, name: row.supplierName, category: row.category })))
     }
@@ -329,6 +346,7 @@ export async function installVisualMocks(page: Page): Promise<void> {
     if (pathname === '/api/settings/alert-rules') {
       return reply({ enabled: true, totalThreshold: 70, keyDimensionThreshold: 65, trendPeriods: 3, trendDrop: 10 })
     }
+    if (pathname === '/api/auth/mfa/status') return reply({ enabled: false })
 
     return route.fulfill({
       status: 500,

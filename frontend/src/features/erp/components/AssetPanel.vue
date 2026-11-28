@@ -1,31 +1,55 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/message-box/style/css'
 
 import {
   capitalizeAsset,
+  cancelAssetMaintenance,
+  completeAssetMaintenance,
   createAsset,
+  createAssetMaintenance,
   depreciateAsset,
   disposeAsset,
   getAsset,
+  issueAssetMaintenancePart,
+  listAssetMaintenanceIssues,
   listAssets,
+  listLocations,
+  pageAssetMaintenance,
+  pageAssetTransfers,
+  startAssetMaintenance,
+  transferAsset,
   type AssetDetail,
+  type AssetMaintenanceIssueRow,
+  type AssetMaintenanceRow,
   type AssetRow,
+  type AssetTransferRow,
   type CompanyOption,
+  type ItemOption,
+  type LocationOption,
   type PlantOption,
+  type WarehouseOption,
 } from '@/features/erp/api'
 import {
+  ASSET_MAINTENANCE_STATUS_LABEL,
+  ASSET_MAINTENANCE_TYPE_LABEL,
   ASSET_STATUS_LABEL,
   formatAmount,
   formatDateTime,
+  formatQty,
   labelOf,
   statusTone,
 } from '@/features/erp/format'
 import { usePagedList } from '@/shared/composables/usePagedList'
 import { useSubmit } from '@/shared/composables/useSubmit'
 
-const props = defineProps<{ companies: CompanyOption[]; plants: PlantOption[] }>()
+const props = defineProps<{
+  companies: CompanyOption[]
+  plants: PlantOption[]
+  warehouses: WarehouseOption[]
+  items: ItemOption[]
+}>()
 
 const filters = reactive<{ companyId?: number; status: string }>({ status: '' })
 
@@ -123,6 +147,256 @@ async function dispose(row: AssetRow): Promise<void> {
   }
 }
 
+// ---- 维修 / 转移 ----
+const opsVisible = ref(false)
+const opsLoading = ref(false)
+const opsAsset = ref<AssetRow | null>(null)
+const maintenanceRows = ref<AssetMaintenanceRow[]>([])
+const transferRows = ref<AssetTransferRow[]>([])
+
+async function openOperations(row: AssetRow): Promise<void> {
+  opsAsset.value = row
+  opsVisible.value = true
+  await loadOperations()
+}
+
+async function loadOperations(): Promise<void> {
+  if (!opsAsset.value) {
+    return
+  }
+  opsLoading.value = true
+  try {
+    const [maintenance, transfers] = await Promise.all([
+      pageAssetMaintenance(1, 50, opsAsset.value.companyId, opsAsset.value.id),
+      pageAssetTransfers(1, 50, opsAsset.value.companyId, opsAsset.value.id),
+    ])
+    maintenanceRows.value = maintenance.list
+    transferRows.value = transfers.list
+  } catch {
+    maintenanceRows.value = []
+    transferRows.value = []
+  } finally {
+    opsLoading.value = false
+  }
+}
+
+const maintenanceVisible = ref(false)
+const maintenanceForm = reactive<{
+  maintenanceType: 'PLANNED' | 'FAULT'
+  description: string
+  plannedDate: string
+}>({ maintenanceType: 'PLANNED', description: '', plannedDate: '' })
+const { submitting: maintenanceSaving, errorMessage: maintenanceError, run: runMaintenance, clearError: clearMaintenanceError } = useSubmit()
+
+function openMaintenanceCreate(): void {
+  maintenanceForm.maintenanceType = 'PLANNED'
+  maintenanceForm.description = ''
+  maintenanceForm.plannedDate = new Date().toISOString().slice(0, 10)
+  clearMaintenanceError()
+  maintenanceVisible.value = true
+}
+
+async function submitMaintenance(): Promise<void> {
+  if (!opsAsset.value) {
+    return
+  }
+  if (!maintenanceForm.description.trim()) {
+    ElMessage.warning('请填写维修内容')
+    return
+  }
+  const assetId = opsAsset.value.id
+  const ok = await runMaintenance(async () => {
+    await createAssetMaintenance(assetId, {
+      maintenanceType: maintenanceForm.maintenanceType,
+      description: maintenanceForm.description.trim(),
+      plannedDate: maintenanceForm.plannedDate || null,
+    })
+  })
+  if (ok) {
+    maintenanceVisible.value = false
+    ElMessage.success('维修单已创建')
+    await loadOperations()
+  }
+}
+
+async function startMaintenanceRow(row: AssetMaintenanceRow): Promise<void> {
+  try {
+    await startAssetMaintenance(row.id)
+    ElMessage.success('维修已开始')
+    await loadOperations()
+  } catch {
+    // http 拦截器已提示
+  }
+}
+
+async function completeMaintenanceRow(row: AssetMaintenanceRow): Promise<void> {
+  const result = await ElMessageBox.prompt(
+    `请输入其他成本（人工/外委）；备件成本已计入 ${row.partsCost ?? 0}`,
+    '完成维修',
+    {
+      inputPattern: /^\d+(\.\d{1,4})?$/,
+      inputErrorMessage: '请输入非负金额',
+      inputValue: String(row.otherCost || 0),
+    },
+  ).catch(() => null)
+  if (!result) {
+    return
+  }
+  try {
+    await completeAssetMaintenance(row.id, Number(result.value))
+    ElMessage.success('维修已完成')
+    await loadOperations()
+  } catch {
+    // http 拦截器已提示
+  }
+}
+
+// ---- 维修领料（PAH-006）----
+
+const issueVisible = ref(false)
+const issueMaintenance = ref<AssetMaintenanceRow | null>(null)
+const issueForm = reactive<{
+  warehouseId: number | undefined
+  locationId: number | undefined
+  itemId: number | undefined
+  lotNo: string
+  qty: number
+}>({ warehouseId: undefined, locationId: undefined, itemId: undefined, lotNo: '', qty: 1 })
+const issueLocations = ref<LocationOption[]>([])
+const issueRows = ref<AssetMaintenanceIssueRow[]>([])
+const issueLoading = ref(false)
+const {
+  submitting: issueSaving,
+  errorMessage: issueError,
+  run: runIssue,
+  clearError: clearIssueError,
+} = useSubmit()
+
+const issueWarehouses = computed(() =>
+  props.warehouses.filter((warehouse) => {
+    if (!opsAsset.value) {
+      return false
+    }
+    const plant = props.plants.find((item) => item.id === warehouse.plantId)
+    return plant?.companyId === opsAsset.value.companyId
+  }),
+)
+
+async function loadIssueLocations(): Promise<void> {
+  if (!issueForm.warehouseId) {
+    issueLocations.value = []
+    return
+  }
+  issueLocations.value = await listLocations(issueForm.warehouseId).catch(() => [])
+}
+
+async function openIssue(row: AssetMaintenanceRow): Promise<void> {
+  issueMaintenance.value = row
+  issueForm.warehouseId = issueWarehouses.value[0]?.id
+  issueForm.locationId = undefined
+  issueForm.itemId = undefined
+  issueForm.lotNo = ''
+  issueForm.qty = 1
+  clearIssueError()
+  await Promise.all([loadIssueLocations(), loadIssueRows(row.id)])
+  issueVisible.value = true
+}
+
+async function loadIssueRows(id: number): Promise<void> {
+  issueLoading.value = true
+  try {
+    issueRows.value = await listAssetMaintenanceIssues(id)
+  } catch {
+    issueRows.value = []
+  } finally {
+    issueLoading.value = false
+  }
+}
+
+async function submitIssue(): Promise<void> {
+  if (!issueMaintenance.value) {
+    return
+  }
+  if (!issueForm.warehouseId || !issueForm.itemId || issueForm.qty <= 0) {
+    ElMessage.warning('请选择仓库、物料并填写领用数量')
+    return
+  }
+  const maintenanceId = issueMaintenance.value.id
+  const ok = await runIssue(async () => {
+    await issueAssetMaintenancePart(maintenanceId, {
+      warehouseId: issueForm.warehouseId as number,
+      locationId: issueForm.locationId ?? null,
+      itemId: issueForm.itemId as number,
+      lotNo: issueForm.lotNo.trim() || null,
+      qty: issueForm.qty,
+    })
+  })
+  if (ok) {
+    ElMessage.success('备件已领用')
+    issueForm.itemId = undefined
+    issueForm.lotNo = ''
+    issueForm.qty = 1
+    await Promise.all([loadIssueRows(maintenanceId), loadOperations()])
+  }
+}
+
+async function cancelMaintenanceRow(row: AssetMaintenanceRow): Promise<void> {
+  const confirmed = await ElMessageBox.confirm(`确定取消维修「${row.orderNo}」吗？`, '取消维修', {
+    type: 'warning',
+  }).catch(() => false)
+  if (confirmed === false) {
+    return
+  }
+  try {
+    await cancelAssetMaintenance(row.id)
+    ElMessage.success('维修已取消')
+    await loadOperations()
+  } catch {
+    // http 拦截器已提示
+  }
+}
+
+const transferVisible = ref(false)
+const transferForm = reactive<{ toPlantId: number | undefined; transferDate: string; reason: string }>({
+  toPlantId: undefined,
+  transferDate: '',
+  reason: '',
+})
+const { submitting: transferring, errorMessage: transferError, run: runTransfer, clearError: clearTransferError } = useSubmit()
+
+function openTransfer(): void {
+  transferForm.toPlantId = undefined
+  transferForm.transferDate = new Date().toISOString().slice(0, 10)
+  transferForm.reason = ''
+  clearTransferError()
+  transferVisible.value = true
+}
+
+const targetPlants = computed(() =>
+  props.plants.filter((plant) => plant.companyId === opsAsset.value?.companyId),
+)
+
+async function submitTransfer(): Promise<void> {
+  if (!opsAsset.value || !transferForm.toPlantId) {
+    ElMessage.warning('请选择目标工厂')
+    return
+  }
+  const assetId = opsAsset.value.id
+  const ok = await runTransfer(async () => {
+    await transferAsset(assetId, {
+      toPlantId: transferForm.toPlantId as number,
+      transferDate: transferForm.transferDate || null,
+      reason: transferForm.reason.trim() || null,
+    })
+  })
+  if (ok) {
+    transferVisible.value = false
+    ElMessage.success('资产已转移')
+    await load()
+    await loadOperations()
+  }
+}
+
 const createVisible = ref(false)
 const form = reactive<{
   companyId: number | undefined
@@ -133,8 +407,7 @@ const form = reactive<{
   salvageValue: number
   usefulLifeMonths: number
   depreciationMethod: string
-}>({
-  companyId: undefined,
+}>({  companyId: undefined,
   plantId: undefined,
   category: '',
   name: '',
@@ -303,7 +576,7 @@ async function submit(): Promise<void> {
       </el-table-column>
       <el-table-column
         label="操作"
-        width="250"
+        width="340"
         align="right"
       >
         <template #default="{ row }">
@@ -326,6 +599,20 @@ async function submit(): Promise<void> {
             @click="depreciate(row as AssetRow)"
           >
             折旧
+          </el-button>
+          <el-button
+            v-if="(row as AssetRow).status === 'ACTIVE'"
+            link
+            @click="openOperations(row as AssetRow)"
+          >
+            维修
+          </el-button>
+          <el-button
+            v-if="(row as AssetRow).status === 'ACTIVE'"
+            link
+            @click="opsAsset = row as AssetRow; openTransfer()"
+          >
+            转移
           </el-button>
           <el-button
             v-if="(row as AssetRow).status === 'ACTIVE'"
@@ -541,11 +828,434 @@ async function submit(): Promise<void> {
       </el-button>
     </template>
   </el-dialog>
+
+  <el-drawer
+    v-model="opsVisible"
+    title="资产维修 / 转移记录"
+    size="760px"
+  >
+    <div v-loading="opsLoading">
+      <div class="ops-toolbar">
+        <strong>{{ opsAsset?.assetNo }} · {{ opsAsset?.name }}</strong>
+        <span>
+          <el-button
+            type="primary"
+            size="small"
+            @click="openMaintenanceCreate"
+          >
+            新建维修
+          </el-button>
+          <el-button
+            size="small"
+            @click="openTransfer"
+          >
+            转移资产
+          </el-button>
+        </span>
+      </div>
+
+      <div class="detail-title">
+        维修工单
+      </div>
+      <el-table :data="maintenanceRows">
+        <el-table-column
+          label="单号"
+          min-width="150"
+        >
+          <template #default="{ row }">
+            <span class="mono">{{ row.orderNo }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="类型"
+          width="100"
+        >
+          <template #default="{ row }">
+            {{ ASSET_MAINTENANCE_TYPE_LABEL[row.maintenanceType] ?? row.maintenanceType }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          prop="plannedDate"
+          label="计划日期"
+          width="110"
+        />
+        <el-table-column
+          label="成本"
+          align="right"
+          width="130"
+        >
+          <template #default="{ row }">
+            {{ formatAmount(row.cost, row.currency) }}
+            <div class="cost-note">
+              备件 {{ formatAmount(row.partsCost, row.currency) }} · 其他
+              {{ formatAmount(row.otherCost, row.currency) }}
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="状态"
+          width="100"
+        >
+          <template #default="{ row }">
+            <span
+              class="status-mark"
+              :class="statusTone(row.status)"
+            >
+              {{ labelOf(ASSET_MAINTENANCE_STATUS_LABEL, row.status) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="操作"
+          width="220"
+        >
+          <template #default="{ row }">
+            <el-button
+              v-if="row.status === 'PLANNED' || row.status === 'IN_PROGRESS'"
+              link
+              type="primary"
+              @click="openIssue(row as AssetMaintenanceRow)"
+            >
+              领料
+            </el-button>
+            <el-button
+              v-if="row.status === 'PLANNED'"
+              link
+              type="primary"
+              @click="startMaintenanceRow(row as AssetMaintenanceRow)"
+            >
+              开始
+            </el-button>
+            <el-button
+              v-if="row.status === 'IN_PROGRESS'"
+              link
+              type="success"
+              @click="completeMaintenanceRow(row as AssetMaintenanceRow)"
+            >
+              完成
+            </el-button>
+            <el-button
+              v-if="row.status === 'PLANNED'"
+              link
+              type="danger"
+              @click="cancelMaintenanceRow(row as AssetMaintenanceRow)"
+            >
+              取消
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="detail-title">
+        转移记录
+      </div>
+      <el-table :data="transferRows">
+        <el-table-column
+          label="单号"
+          min-width="150"
+        >
+          <template #default="{ row }">
+            <span class="mono">{{ row.transferNo }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="从"
+          min-width="140"
+        >
+          <template #default="{ row }">
+            {{ row.fromPlantName || '—' }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="到"
+          min-width="140"
+        >
+          <template #default="{ row }">
+            {{ row.toPlantName }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          prop="transferDate"
+          label="日期"
+          width="110"
+        />
+        <el-table-column
+          prop="reason"
+          label="原因"
+          min-width="150"
+          show-overflow-tooltip
+        />
+      </el-table>
+    </div>
+  </el-drawer>
+
+  <el-dialog
+    v-model="maintenanceVisible"
+    title="新建维修工单"
+    width="520px"
+  >
+    <el-alert
+      v-if="maintenanceError"
+      class="page-alert"
+      type="error"
+      :title="maintenanceError"
+      :closable="false"
+      show-icon
+    />
+    <el-form label-width="92px">
+      <el-form-item label="维修类型">
+        <el-select v-model="maintenanceForm.maintenanceType">
+          <el-option
+            label="计划保养"
+            value="PLANNED"
+          />
+          <el-option
+            label="故障维修"
+            value="FAULT"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="维修内容">
+        <el-input
+          v-model="maintenanceForm.description"
+          type="textarea"
+          :rows="3"
+          maxlength="500"
+        />
+      </el-form-item>
+      <el-form-item label="计划日期">
+        <el-date-picker
+          v-model="maintenanceForm.plannedDate"
+          type="date"
+          value-format="YYYY-MM-DD"
+          class="line-number"
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="maintenanceVisible = false">
+        取消
+      </el-button>
+      <el-button
+        type="primary"
+        :loading="maintenanceSaving"
+        @click="submitMaintenance"
+      >
+        保存
+      </el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog
+    v-model="issueVisible"
+    :title="`维修领料 · ${issueMaintenance?.orderNo ?? ''}`"
+    width="580px"
+  >
+    <el-alert
+      v-if="issueError"
+      class="page-alert"
+      type="error"
+      :title="issueError"
+      :closable="false"
+      show-icon
+    />
+    <el-form label-width="92px">
+      <el-form-item label="仓库">
+        <el-select
+          v-model="issueForm.warehouseId"
+          placeholder="选择仓库"
+          @change="loadIssueLocations"
+        >
+          <el-option
+            v-for="warehouse in issueWarehouses"
+            :key="warehouse.id"
+            :label="`${warehouse.code} · ${warehouse.name}`"
+            :value="warehouse.id"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="库位">
+        <el-select
+          v-model="issueForm.locationId"
+          placeholder="可不选"
+          clearable
+        >
+          <el-option
+            v-for="location in issueLocations"
+            :key="location.id"
+            :label="`${location.code} · ${location.name}`"
+            :value="location.id"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="物料">
+        <el-select
+          v-model="issueForm.itemId"
+          placeholder="选择备件"
+          filterable
+        >
+          <el-option
+            v-for="item in props.items"
+            :key="item.id"
+            :label="`${item.code} · ${item.name}`"
+            :value="item.id"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="批次号">
+        <el-input
+          v-model="issueForm.lotNo"
+          placeholder="非批次物料可留空"
+          maxlength="64"
+        />
+      </el-form-item>
+      <el-form-item label="数量">
+        <el-input-number
+          v-model="issueForm.qty"
+          :min="0.000001"
+          :precision="6"
+          :controls="false"
+          class="line-number"
+        />
+      </el-form-item>
+    </el-form>
+    <div class="detail-title">
+      已领明细
+    </div>
+    <el-table
+      v-loading="issueLoading"
+      :data="issueRows"
+      :border="false"
+      class="table-list"
+      empty-text="尚未领用备件"
+    >
+      <el-table-column
+        label="物料"
+        width="90"
+      >
+        <template #default="{ row }">
+          #{{ row.itemId }}
+        </template>
+      </el-table-column>
+      <el-table-column
+        prop="lotNo"
+        label="批次"
+        width="110"
+      >
+        <template #default="{ row }">
+          {{ row.lotNo || '—' }}
+        </template>
+      </el-table-column>
+      <el-table-column
+        label="数量"
+        align="right"
+        width="100"
+      >
+        <template #default="{ row }">
+          {{ formatQty(row.qty) }}
+        </template>
+      </el-table-column>
+      <el-table-column
+        label="金额"
+        align="right"
+        width="120"
+      >
+        <template #default="{ row }">
+          {{ formatAmount(row.amount) }}
+        </template>
+      </el-table-column>
+      <el-table-column
+        prop="createdAt"
+        label="时间"
+        min-width="150"
+      >
+        <template #default="{ row }">
+          {{ formatDateTime(row.createdAt) }}
+        </template>
+      </el-table-column>
+    </el-table>
+    <template #footer>
+      <el-button @click="issueVisible = false">
+        关闭
+      </el-button>
+      <el-button
+        type="primary"
+        :loading="issueSaving"
+        @click="submitIssue"
+      >
+        领用
+      </el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog
+    v-model="transferVisible"
+    title="转移资产"
+    width="520px"
+  >
+    <el-alert
+      v-if="transferError"
+      class="page-alert"
+      type="error"
+      :title="transferError"
+      :closable="false"
+      show-icon
+    />
+    <el-form label-width="92px">
+      <el-form-item label="目标工厂">
+        <el-select
+          v-model="transferForm.toPlantId"
+          placeholder="选择工厂"
+          filterable
+        >
+          <el-option
+            v-for="plant in targetPlants"
+            :key="plant.id"
+            :label="`${plant.code} · ${plant.name}`"
+            :value="plant.id"
+            :disabled="plant.id === opsAsset?.plantId"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="转移日期">
+        <el-date-picker
+          v-model="transferForm.transferDate"
+          type="date"
+          value-format="YYYY-MM-DD"
+          class="line-number"
+        />
+      </el-form-item>
+      <el-form-item label="原因">
+        <el-input
+          v-model="transferForm.reason"
+          maxlength="255"
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="transferVisible = false">
+        取消
+      </el-button>
+      <el-button
+        type="primary"
+        :loading="transferring"
+        @click="submitTransfer"
+      >
+        确认转移
+      </el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
 .toolbar-create {
   margin-left: auto;
+}
+
+.cost-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .form-grid {
@@ -565,5 +1275,12 @@ async function submit(): Promise<void> {
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.ops-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 </style>

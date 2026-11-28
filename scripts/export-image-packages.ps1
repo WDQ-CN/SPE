@@ -17,14 +17,16 @@
   与其写一段没人验证过的代码，不如让下游脚本明确报告「该生态未核对」。
 
 .PARAMETER Images
-  要导出的镜像，默认是 compose 里的三个自建/基础镜像加 mysql。
+  要导出的镜像，默认与 compose 实际运行的一致：三个自建镜像加 MySQL 派生镜像。
+  注意 compose 的 mysql 用的是基于 mysql:8.4 派生的 spe-mysql:8.4（补 Oracle errata）；
+  扫上游 mysql:8.4 会漏掉实际部署镜像的差异。
 
 .EXAMPLE
   .\scripts\export-image-packages.ps1
 #>
 [CmdletBinding()]
 param(
-  [string[]]$Images = @('specs-backend:latest', 'specs-nginx:latest', 'nginx:1.30-alpine', 'mysql:8.4')
+  [string[]]$Images = @('specs-backend:latest', 'specs-nginx:latest', 'nginx:1.30-alpine', 'spe-mysql:8.4')
 )
 
 $ErrorActionPreference = 'Stop'

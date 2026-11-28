@@ -1,7 +1,12 @@
 import { http } from '@/app/http'
 import type { PageResult } from '@/shared/types/result'
 import type { Department, Role, UserStatus } from '@/shared/types/enums'
-import type { PageParams, UserOption, UserSummary } from '@/shared/types/dto'
+import type {
+  DataScopeType,
+  PageParams,
+  UserOption,
+  UserSummary,
+} from '@/shared/types/dto'
 
 /**
  * 用户管理接口（02 §4 / 01 SM1、A4），**仅 ADMIN**。
@@ -65,4 +70,20 @@ export function changeUserStatus(
 /** ADMIN 重置他人口令（01 SM1）：口令规则由后端 `PasswordPolicy` 判定，前端只做长度提示 */
 export function resetUserPassword(id: number, newPassword: string): Promise<void> {
   return http.put<void>(`/users/${id}/password`, { newPassword })
+}
+
+/** 数据范围授权（docs/erp/41 SEC-003）：ADMIN 恒为 ALL，非 ADMIN 逐级收敛到公司/工厂/仓库 */
+export interface UpdateDataScopePayload {
+  type: DataScopeType
+  companyId: number | null
+  plantId: number | null
+  warehouseId: number | null
+  version: number
+}
+
+export function updateUserDataScope(
+  id: number,
+  payload: UpdateDataScopePayload,
+): Promise<UserSummary> {
+  return http.put<UserSummary>(`/users/${id}/data-scope`, payload)
 }

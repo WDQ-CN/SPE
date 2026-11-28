@@ -32,12 +32,18 @@ export interface PageParams {
 }
 
 /** 用户列表行（后端 `UserSummary`）：`version` 是编辑与启停的守卫条件，必须随行携带 */
+export type DataScopeType = 'ALL' | 'COMPANY' | 'PLANT' | 'WAREHOUSE'
+
 export interface UserSummary {
   id: number
   username: string
   name: string
   role: Role
   department: Department
+  dataScope: DataScopeType
+  dataCompanyId: number | null
+  dataPlantId: number | null
+  dataWarehouseId: number | null
   status: UserStatus
   version: number
 }
@@ -654,6 +660,33 @@ export interface ApiTokenCreated {
 }
 
 /** ---- M5：操作日志（SM5） ---- */
+
+/** ---- QMS-012：供应商 scorecard ---- */
+export interface SupplierScorecardRow {
+  supplierId: number
+  supplierCode: string
+  supplierName: string
+  category: string | null
+  performanceScore: number | null
+  performanceGrade: string | null
+  qualityScore: number | null
+  inspectionCount: number
+  inspectionPassRate: number | null
+  ncrCount: number
+  openNcrCount: number
+  deliveryScore: number | null
+  poCount: number
+  deliveryRate: number | null
+  compositeScore: number | null
+  riskLevel: string
+}
+
+export interface SupplierScorecards {
+  year: number
+  quarter: number
+  companyId: number
+  rows: SupplierScorecardRow[]
+}
 
 export interface AuditLogView {
   id: number

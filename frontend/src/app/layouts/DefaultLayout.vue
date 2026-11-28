@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { visibleMenus } from '@/app/menu'
@@ -63,7 +63,18 @@ async function onReadAll(): Promise<void> {
 
 onMounted(() => void notifications.refresh())
 
+// 401 由 http 层直接清 token（不经过 logout）；监听共享 token，登出/换账号时清掉旧角标
+watch(
+  () => auth.token,
+  (value) => {
+    if (!value) {
+      notifications.clear()
+    }
+  },
+)
+
 function logout(): void {
+  notifications.clear()
   auth.clearSession()
   void router.replace({ name: 'login' })
 }

@@ -2,6 +2,13 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import {
+  disableMfa,
+  enableMfa,
+  getMfaStatus,
+  setupMfa,
+  type MfaSetup,
+} from '@/features/auth/api'
+import {
   getAlertRules,
   getGradeThresholds,
   updateAlertRules,
@@ -86,7 +93,72 @@ async function load(): Promise<void> {
 onMounted(() => {
   void load()
   void loadAlertRules()
+  void loadMfaStatus()
 })
+
+// ---- 本人 MFA ----
+const mfaEnabled = ref(false)
+const mfaLoading = ref(false)
+const mfaSetupVisible = ref(false)
+const mfaDisableVisible = ref(false)
+const mfaSetupData = ref<MfaSetup | null>(null)
+const mfaCode = ref('')
+const mfaPassword = ref('')
+const mfaError = ref('')
+
+async function loadMfaStatus(): Promise<void> {
+  mfaLoading.value = true
+  try {
+    mfaEnabled.value = (await getMfaStatus()).enabled
+  } catch {
+    mfaEnabled.value = false
+  } finally {
+    mfaLoading.value = false
+  }
+}
+
+async function startMfaSetup(): Promise<void> {
+  mfaError.value = ''
+  mfaCode.value = ''
+  try {
+    mfaSetupData.value = await setupMfa()
+    mfaSetupVisible.value = true
+  } catch (caught) {
+    mfaError.value = caught instanceof Error ? caught.message : 'MFA 初始化失败'
+  }
+}
+
+async function confirmMfaSetup(): Promise<void> {
+  if (!/^\d{6}$/.test(mfaCode.value.trim())) {
+    ElMessage.warning('请输入 6 位验证码')
+    return
+  }
+  try {
+    await enableMfa(mfaCode.value.trim())
+    mfaSetupVisible.value = false
+    mfaEnabled.value = true
+    ElMessage.success('MFA 已启用')
+  } catch (caught) {
+    mfaError.value = caught instanceof Error ? caught.message : '启用失败'
+  }
+}
+
+async function confirmMfaDisable(): Promise<void> {
+  if (!mfaPassword.value || !/^\d{6}$/.test(mfaCode.value.trim())) {
+    ElMessage.warning('请输入当前口令与 6 位验证码')
+    return
+  }
+  try {
+    await disableMfa(mfaPassword.value, mfaCode.value.trim())
+    mfaDisableVisible.value = false
+    mfaEnabled.value = false
+    mfaPassword.value = ''
+    mfaCode.value = ''
+    ElMessage.success('MFA 已停用')
+  } catch (caught) {
+    mfaError.value = caught instanceof Error ? caught.message : '停用失败'
+  }
+}
 
 async function save(): Promise<void> {
   if (!thresholdsLoaded.value || orderingError.value) {
@@ -308,7 +380,116 @@ async function save(): Promise<void> {
         </el-form-item>
       </el-form>
     </SectionCard>
+
+    <SectionCard title="登录安全">
+      <p class="page__hint">
+        启用 MFA 后，登录需在口令之后再输入 6 位动态验证码（TOTP，30 秒刷新）。
+      </p>
+      <el-form
+        v-loading="mfaLoading"
+        class="setting-form"
+        label-width="120px"
+      >
+        <el-form-item label="多因素认证">
+          <el-switch
+            :model-value="mfaEnabled"
+            @change="(value: string | number | boolean) => (value ? startMfaSetup() : (mfaDisableVisible = true))"
+          />
+        </el-form-item>
+      </el-form>
+    </SectionCard>
   </div>
+
+  <el-dialog
+    v-model="mfaSetupVisible"
+    title="启用 MFA"
+    width="520px"
+  >
+    <el-alert
+      v-if="mfaError"
+      class="page__error"
+      type="error"
+      :title="mfaError"
+      :closable="false"
+      show-icon
+    />
+    <p class="page__hint">
+      在认证器中添加以下密钥（或 otpauth 链接），再输入当前动态验证码确认。
+    </p>
+    <el-descriptions
+      :column="1"
+      border
+    >
+      <el-descriptions-item label="密钥">
+        <span class="mono">{{ mfaSetupData?.secret }}</span>
+      </el-descriptions-item>
+      <el-descriptions-item label="otpauth">
+        <span class="mono mfa-uri">{{ mfaSetupData?.otpauthUri }}</span>
+      </el-descriptions-item>
+    </el-descriptions>
+    <el-form label-width="92px">
+      <el-form-item label="验证码">
+        <el-input
+          v-model="mfaCode"
+          maxlength="6"
+          placeholder="6 位数字"
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="mfaSetupVisible = false">
+        取消
+      </el-button>
+      <el-button
+        type="primary"
+        @click="confirmMfaSetup"
+      >
+        确认启用
+      </el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog
+    v-model="mfaDisableVisible"
+    title="停用 MFA"
+    width="480px"
+  >
+    <el-alert
+      v-if="mfaError"
+      class="page__error"
+      type="error"
+      :title="mfaError"
+      :closable="false"
+      show-icon
+    />
+    <el-form label-width="92px">
+      <el-form-item label="当前口令">
+        <el-input
+          v-model="mfaPassword"
+          type="password"
+          show-password
+        />
+      </el-form-item>
+      <el-form-item label="验证码">
+        <el-input
+          v-model="mfaCode"
+          maxlength="6"
+          placeholder="6 位数字"
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="mfaDisableVisible = false">
+        取消
+      </el-button>
+      <el-button
+        type="danger"
+        @click="confirmMfaDisable"
+      >
+        确认停用
+      </el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>

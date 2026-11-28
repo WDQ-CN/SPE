@@ -22,7 +22,7 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { countSeverities, fixedVersions, queryOsv, severityOf, SEVERITY_RANK } from './osv-lib.mjs'
+import { countSeverities, fixedVersions, queryOsv, severityOf, SEVERITY_RANK, unjudgedNote } from './osv-lib.mjs'
 
 const inputDir = process.argv[2] ?? join(tmpdir(), 'spe-image-packages')
 const files = (await readdir(inputDir).catch(() => [])).filter((name) => name.endsWith('.json'))
@@ -64,8 +64,16 @@ for (const file of files.sort()) {
     continue
   }
 
+  if (!record.versionId) {
+    unsupported += 1
+    console.log('  ** 未核对 **：清单缺少 VERSION_ID，无法确定 OSV 生态（不按默认版本猜）')
+    report.images.push({ ...meta, status: 'missing-os-version' })
+    continue
+  }
+
   const ecosystem = alpineEcosystem(record.versionId)
-  const list = packages ?? []
+  // PS 5.1 的 ConvertTo-Json 会把单元素数组写成对象；这里同时兼容对象与空值
+  const list = Array.isArray(packages) ? packages : packages ? [packages] : []
   console.log(`  包数量: ${list.length}，生态: ${ecosystem}`)
 
   const findings = await queryOsv(
@@ -76,6 +84,8 @@ for (const file of files.sort()) {
   )
   const { counts, total } = countSeverities(findings)
   console.log(`  受影响包: ${findings.length} 个，漏洞条目: ${total} 条，严重度: ${JSON.stringify(counts)}`)
+  const unjudged = unjudgedNote(counts)
+  if (unjudged) console.log(`  ! ${unjudged}`)
 
   for (const finding of findings.sort(
     (a, b) =>

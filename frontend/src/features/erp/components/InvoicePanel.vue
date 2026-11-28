@@ -406,6 +406,15 @@ function invoiceLineAmount(line: InvoiceLine): number {
         </template>
       </el-table-column>
       <el-table-column
+        label="本位币合计"
+        align="right"
+        min-width="130"
+      >
+        <template #default="{ row }">
+          {{ formatAmount((row as InvoiceRow).baseTotalAmount) }}
+        </template>
+      </el-table-column>
+      <el-table-column
         label="已付"
         align="right"
         min-width="120"
@@ -491,6 +500,13 @@ function invoiceLineAmount(line: InvoiceLine): number {
           </el-descriptions-item>
           <el-descriptions-item label="价税合计">
             {{ formatAmount(detail.totalAmount, detail.currency) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="汇率 / 本位币合计">
+            {{ Number(detail.exchangeRate).toFixed(6) }} ·
+            {{ formatAmount(detail.baseTotalAmount) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="本位币未税 / 税额">
+            {{ formatAmount(detail.baseNetAmount) }} / {{ formatAmount(detail.baseTaxAmount) }}
           </el-descriptions-item>
           <el-descriptions-item label="状态">
             {{ labelOf(INVOICE_STATUS_LABEL, detail.status) }}

@@ -31,6 +31,7 @@ import {
   queryOsv,
   severityOf,
   SEVERITY_RANK,
+  unjudgedNote,
 } from './osv-lib.mjs'
 
 const inputPath = process.argv[2]
@@ -88,6 +89,8 @@ console.log('')
 console.log('=== 结果（数据源：OSV；口径与 NVD 不同，见 03 §20）===')
 console.log(`  受影响依赖：${findings.length} 个，漏洞条目：${total} 条`)
 console.log(`  严重度分布：${JSON.stringify(counts)}`)
+const unjudged = unjudgedNote(counts)
+if (unjudged) console.log(`  ! ${unjudged}`)
 
 for (const finding of findings.sort(
   (a, b) =>
